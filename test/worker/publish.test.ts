@@ -172,7 +172,7 @@ describe('publish', () => {
   });
 
   it('refuses a malformed upload key and still takes a begin without one', async () => {
-    for (const upload of ['A'.repeat(64), 'a'.repeat(63), crypto.randomUUID(), 7]) {
+    for (const upload of ['A'.repeat(64), 'a'.repeat(63), crypto.randomUUID(), 7, null, ['a'.repeat(64)]]) {
       const r = await api('/api/publish', 'POST', (await keyed('2026-12-06-badkey', upload)).body);
       expect(r.status, String(upload)).toBe(400);
       expect(r.body.error).toMatchObject({ code: 'bad_field', field: 'upload' });
@@ -180,6 +180,17 @@ describe('publish', () => {
     const old = await api('/api/publish', 'POST', (await keyed('2026-12-06-nokey')).body);
     expect(old.status).toBe(201);
     expect(old.body.version).toBe(1);
+  });
+
+  it('a reused key keeps the files its first begin declared: other bytes get sha_mismatch', async () => {
+    const { body } = await keyed('2026-12-06-keepfiles', '5'.repeat(64));
+    const first = await api('/api/publish', 'POST', body);
+    const other = 'different bytes';
+    const again = await api('/api/publish', 'POST', { ...body, files: [{ path: 'index.html', size: other.length, sha256: await sha(other) }] });
+    expect(again.body.version).toBe(first.body.version);
+    const put = await call(`${again.body.put_base}index.html`, { jwt: svc, method: 'PUT', body: other });
+    expect(put.status).toBe(422);
+    expect((await put.json<any>()).error.code).toBe('sha_mismatch');
   });
 
   it('new streams: created when attended, only proposed when unattended', async () => {
