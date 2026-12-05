@@ -58,9 +58,10 @@ export const sha = async (s: string) =>
 /**
  * Full begin → put → commit, the way the CLI does it, of a report-builder page filed as the publish says
  * (kind, project, stream). `page` overrides the filing written into the page itself; `html` replaces the page.
+ * `stage` stops before the commit, so a test can commit versions in any order.
  */
 export async function publishPage(jwt: string, project: string, id: string, o: {
-  body?: Record<string, unknown>; page?: Record<string, string>; html?: string; content?: string; files?: Record<string, string>;
+  body?: Record<string, unknown>; page?: Record<string, string>; html?: string; content?: string; files?: Record<string, string>; stage?: boolean;
 } = {}) {
   const b0: Record<string, unknown> = { kind: 'investigation', title: `T ${id}`, summary: 's', classification: { why: 'test', confirmed: true }, ...o.body };
   const stream = (b0.stream as string) ?? (b0.new_stream as any)?.id ?? (b0.proposed_stream as any)?.id ?? '';
@@ -75,6 +76,7 @@ export async function publishPage(jwt: string, project: string, id: string, o: {
     const r = await call(`${begun.put_base}${path}`, { jwt, method: 'PUT', body: s, headers: { 'content-type': path.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain' } });
     if (r.status !== 200) throw new Error(`PUT ${path}: ${r.status} ${await r.text()}`);
   }
+  if (o.stage) return { status: b.status, body: begun, put_base: begun.put_base as string };
   const c = await api(`${begun.put_base}commit`, 'POST', {});
   return { status: c.status, body: (await c.json()) as any, put_base: begun.put_base as string };
 }

@@ -185,11 +185,11 @@ export async function publishCommit(env: ApiEnv, project: string, id: string, n:
     if (missing.length) throw new ApiError(422, 'missing_files', `Not uploaded: ${missing.slice(0, 10).join(', ')}`);
   }
   const filing = v.state === 'pending' ? await checkFiling(env, project, id, v) : undefined;
-  const { state, entry } = await casUpdate<Manifest, any>(env.REPORTS, manifestKey(project), (cur) => {
+  const { state, entry, meta } = await casUpdate<Manifest, any>(env.REPORTS, manifestKey(project), (cur) => {
     return commit(cur, id, n, upload, now(), filing);
   });
   const version = entry.versions.find((x: any) => x.n === n);
-  await putIfAbsent(env.REPORTS, versionKey(v.home, id, n, 'report.json'), JSON.stringify(reportJson(project, entry, version)), { httpMetadata: { contentType: 'application/json' } });
+  await putIfAbsent(env.REPORTS, versionKey(v.home, id, n, 'report.json'), JSON.stringify(reportJson(project, entry, version, meta)), { httpMetadata: { contentType: 'application/json' } });
   const indexed = await updateIndex(env, project);
   return json({
     url: `/p/${project}/r/${id}/${state === 'live' ? '' : `v${n}/`}`, project, id, version: n, state,
