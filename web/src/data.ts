@@ -3,7 +3,7 @@ import type { HubData, Kind, Mode, Palette, Project, Report, TriageEntry } from 
 import { KINDS, kindLabel } from '@roost/ui';
 
 /** The API adds a few fields to the design system's Report: the report's h1 (claim) and each version's URL (file). */
-export interface SampleReport extends Omit<Report, 'versions'> { claim: string; versions: { n: number; at: string; note: string; file: string }[]; legacy?: boolean }
+export interface SampleReport extends Omit<Report, 'versions'> { claim: string; versions: { n: number; at: string; note: string; file: string }[] }
 export interface Sample extends Omit<HubData, 'reports'> { reports: SampleReport[]; prefs: { theme: Mode; palette: Palette } }
 
 async function load(): Promise<Sample> {

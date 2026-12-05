@@ -27,7 +27,6 @@ export function reportView(m: Manifest, e: ReportEntry, pins: string[], unread: 
     versions, state, pinned: pins.includes(ref), archived: !!e.archived || streamHidden(m, e) || state === 'rejected',
     unread: !!latest && state === 'published' && unread(ref, latest.at),
     by: `Claude Code · ${(e.versions.find((v) => v.n === e.latest) ?? e.versions.at(-1))?.source.unattended ? 'unattended run' : 'attended session'}`,
-    legacy: !e.versions.find((v) => v.n === e.latest)?.format,
   };
 }
 
