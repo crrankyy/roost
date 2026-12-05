@@ -235,12 +235,76 @@ def run_mutant(m, work):
     return 'KILLED', names[0]
 
 
+def edit(work, file, pattern, repl):
+    path = work / file
+    text, n = re.subn(pattern, repl, path.read_text(encoding='utf-8'), flags=re.M)
+    assert n == 1, f'self-test sabotage matched {n} times in {file}: {pattern}'
+    path.write_text(text, encoding='utf-8')
+
+
+def break_baseline(work):
+    (work / 'test/worker/selftest-fails.test.ts').write_text(
+        "import { expect, test } from 'vitest';\ntest('selftest', () => expect(1).toBe(2));\n")
+
+
+def explain_killed(work):
+    edit(work, 'scripts/mutate.py', r"^( \('origin-disabled',.*)\),$",
+         r"\1, 'equivalent: self-test, src/viewer.ts:14'),")
+
+
+def break_anchor(work):
+    edit(work, 'src/viewer.ts', r'!origin \|\| origin !==', '!origin  || origin !==')
+
+
+def add_syntax_error(work):
+    edit(work, 'scripts/mutate.py', r'^\]\]$', " ('selftest-syntax','src/viewer.ts',ORIGIN,'if ('),\n]]")
+
+
+MUTANT_LINE = re.compile(r'^(KILLED|EXPLAINED|SURVIVED|STALE|ANCHOR|INCONCLUSIVE)\s+\S+ \(\d+s\)', re.M)
+CONTROLS = [
+    ('positive: untouched copy', None, ['origin-disabled'], 0, 'KILLED'),
+    ('baseline: failing test added', break_baseline, ['origin-disabled'], 2, None),
+    ('stale: killed mutant has a reason', explain_killed, ['origin-disabled'], 1, 'STALE'),
+    ('anchor: old no longer occurs', break_anchor, ['origin-disabled'], 1, 'ANCHOR'),
+    ('inconclusive: syntax-error mutant', add_syntax_error, ['selftest-syntax'], 1, 'INCONCLUSIVE'),
+]
+
+
+def self_test():
+    t0 = time.time()
+    failed = []
+    for label, sabotage, only, want_rc, want_status in CONTROLS:
+        copy = Path(tempfile.mkdtemp(prefix='roost-selftest-'))
+        try:
+            snapshot(copy)
+            subprocess.run(['git', 'init', '-q'], cwd=copy, check=True)
+            if sabotage:
+                sabotage(copy)
+            rc, out = sh(f'{sys.executable} scripts/mutate.py --only {" ".join(only)}', copy)
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
+        seen = [m.group(1) for m in MUTANT_LINE.finditer(out)]
+        ok = rc == want_rc and (seen == [want_status] if want_status else not seen)
+        print(f'{"PASS" if ok else "FAIL"} {label} (want exit {want_rc}, {want_status or "no mutant line"};'
+              f' got exit {rc}, {", ".join(seen) or "no mutant line"})', flush=True)
+        if not ok:
+            failed.append(label)
+            print(tail(out))
+    print(f'self-test: {len(CONTROLS) - len(failed)}/{len(CONTROLS)} controls behave in {time.time() - t0:.0f}s')
+    return 1 if failed else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description='Mutation sweep: break the code in a copy, expect a test to fail.')
     ap.add_argument('--only', nargs='+', metavar='NAME', help='run only these mutants')
     ap.add_argument('--list', action='store_true', help='print mutant names and exit')
     ap.add_argument('--keep', action='store_true', help='keep the temp copy for debugging')
+    ap.add_argument('--self-test', action='store_true', help='rerun the runner\'s own controls against sabotaged copies')
     args = ap.parse_args()
+    if args.self_test:
+        if args.only or args.list or args.keep:
+            ap.error('--self-test takes no other option')
+        return self_test()
 
     names = [m.name for m in MUTANTS]
     assert len(set(names)) == len(names), 'duplicate mutant name'

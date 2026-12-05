@@ -20,6 +20,8 @@ npm run mutate -- --only origin-disabled cli-last-3
 npm run mutate -- --keep                    # keep the temp copy and print its path
 ```
 
+`npm run mutate -- --self-test` reruns the runner's own controls (a clean run, a failing baseline, a stale reason, a broken anchor, a syntax-error mutant) against sabotaged copies, prints PASS or FAIL for each and takes about 80 s (measured); run it after changing the runner.
+
 ## Exit codes
 
 | Code | Meaning |
