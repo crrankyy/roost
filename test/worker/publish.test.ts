@@ -125,6 +125,17 @@ describe('publish', () => {
     expect(again.body.version).toBe(2);
   });
 
+  it('a pending version older than the live one is not reused: the republish becomes the newest', async () => {
+    const id = '2026-12-06-stale';
+    await publishPage(svc, 'alpha', id, { content: 'CONTENT-A', body: { upload: 'e'.repeat(64) }, stage: true });
+    await publishPage(svc, 'alpha', id, { content: 'CONTENT-B', body: { upload: 'f'.repeat(64) } });
+    const a = await publishPage(svc, 'alpha', id, { content: 'CONTENT-A', body: { upload: 'e'.repeat(64) } });
+    expect(a.body).toMatchObject({ version: 3, state: 'live' });
+    const e = (await manifest('alpha')).reports.find((r) => r.id === id)!;
+    expect({ latest: e.latest, states: e.versions.map((v) => [v.n, v.state]) }).toEqual({ latest: 3, states: [[1, 'pending'], [2, 'live'], [3, 'live']] });
+    expect(await (await call(a.body.url, { jwt: await browser() })).text()).toContain('CONTENT-A');
+  });
+
   it('refuses a malformed upload key and still takes a begin without one', async () => {
     for (const upload of ['A'.repeat(64), 'a'.repeat(63), crypto.randomUUID(), 7]) {
       const r = await api('/api/publish', 'POST', (await keyed('2026-12-06-badkey', upload)).body);
