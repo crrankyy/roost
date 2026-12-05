@@ -137,6 +137,29 @@ describe('publish', () => {
     }
   });
 
+  it('a retried begin reuses its version only when nothing was begun after it', async () => {
+    const id = '2026-12-06-after';
+    const leak = { unattended: true, findings: [{ file: 'index.html', line: 1, kind: 'k', masked: 'm' }] };
+    await publishPage(svc, 'alpha', id, { content: 'CONTENT-K', body: { upload: '1'.repeat(64) }, stage: true });
+    expect((await publishPage(svc, 'alpha', id, { content: 'CONTENT-L', body: { ...leak, upload: '2'.repeat(64) } })).body.state).toBe('quarantined');
+    const k = await publishPage(svc, 'alpha', id, { content: 'CONTENT-K', body: { upload: '1'.repeat(64) } });
+    expect(k.body).toMatchObject({ version: 3, state: 'live' });
+    expect(await (await call(k.body.url, { jwt: await browser() })).text()).toContain('CONTENT-K');
+  });
+
+  it('a retried begin carries the retry\'s flags, findings, source and filing', async () => {
+    const findings = [{ file: 'index.html', line: 1, kind: 'k', masked: 'm' }];
+    const staged = (id: string, upload: string) => publishPage(svc, 'alpha', id, { content: 'A', body: { upload, unattended: true, findings, tags: ['first'] }, stage: true });
+    await staged('2026-12-06-reflags', '3'.repeat(64));
+    const attended = await publishPage(svc, 'alpha', '2026-12-06-reflags', { content: 'A', body: { upload: '3'.repeat(64), tags: ['retried'] } });
+    expect(attended.body).toMatchObject({ version: 1, state: 'live' });
+    const e = (await manifest('alpha')).reports.find((r) => r.id === '2026-12-06-reflags')!;
+    expect({ tags: e.tags, unattended: e.versions[0].source.unattended, findings: e.versions[0].findings }).toEqual({ tags: ['retried'], unattended: false, findings: [] });
+    await staged('2026-12-06-reallow', '4'.repeat(64));
+    const allowed = await publishPage(svc, 'alpha', '2026-12-06-reallow', { content: 'A', body: { upload: '4'.repeat(64), unattended: true, findings, allow_secrets: true } });
+    expect(allowed.body).toMatchObject({ version: 1, state: 'live' });
+  });
+
   it('a pending version older than the live one is not reused: the republish becomes the newest', async () => {
     const id = '2026-12-06-stale';
     await publishPage(svc, 'alpha', id, { content: 'CONTENT-A', body: { upload: 'e'.repeat(64) }, stage: true });
