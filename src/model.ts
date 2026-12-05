@@ -46,6 +46,7 @@ export interface VersionEntry {
 
 export interface ReportEntry {
   id: string; title: string; summary: string; kind: Kind; stream: string | null; tags: string[];
+  slug_hash?: string;
   claim?: string; palette?: string; date?: string; // from the report's own page (report-builder versions)
   status: 'draft' | 'final' | 'superseded';
   typed: Record<string, string | number | boolean>;
@@ -88,7 +89,7 @@ export interface PublishMeta {
 }
 
 export interface BeginInput extends PublishMeta {
-  id: string; upload: string;
+  slug: string; slug_hash: string; new_id: string; upload: string;
   files: VersionEntry['files']; findings: Finding[]; allow_secrets: boolean;
   source: VersionEntry['source'];
 }
@@ -100,6 +101,9 @@ export function findStream(m: Manifest, id: string): Stream | undefined {
 }
 
 export const isQuarantine = (v: VersionEntry) => v.source.unattended && v.findings.length > 0 && !v.allow_secrets;
+
+const titleDerivedReport = (m: Manifest, slug: string) =>
+  m.reports.filter((r) => !r.slug_hash && r.id.slice(11) === slug).sort((a, b) => b.created.localeCompare(a.created))[0];
 
 /** Claims the next version number for a report (creating the report entry if new). Idempotent per upload. */
 export function begin(cur: Manifest | null, project: string, input: BeginInput, now: string) {
@@ -117,10 +121,10 @@ export function begin(cur: Manifest | null, project: string, input: BeginInput, 
   if (meta.supersedes && !m.reports.some((r) => r.id === meta.supersedes)) {
     throw new ApiError(422, 'unknown_report', `No report ${meta.supersedes} to supersede`, 'supersedes');
   }
-  let entry = m.reports.find((r) => r.id === input.id);
+  let entry = m.reports.find((r) => r.slug_hash === input.slug_hash) ?? titleDerivedReport(m, input.slug);
   if (!entry) {
     entry = {
-      id: input.id, title: input.id, summary: '', kind: meta.kind, stream: meta.stream, tags: [],
+      id: input.new_id, slug_hash: input.slug_hash, title: input.new_id, summary: '', kind: meta.kind, stream: meta.stream, tags: [],
       status: meta.status, typed: {}, archived: null, supersedes: null, superseded_by: null, created: now, latest: null,
       classification: { by: 'claude', confirmed: false, triage: false, why: '' }, versions: [],
     };
@@ -132,7 +136,7 @@ export function begin(cur: Manifest | null, project: string, input: BeginInput, 
   if (again) {
     Object.assign(again, { change_note: input.change_note, findings: input.findings, allow_secrets: input.allow_secrets, source: input.source, pending_meta: meta });
     m.updated = now;
-    return { doc: m, result: { n: again.n } };
+    return { doc: m, result: { id: entry.id, n: again.n } };
   }
   const n = Math.max(0, ...entry.versions.map((v) => v.n)) + 1;
   entry.versions.push({
@@ -140,7 +144,7 @@ export function begin(cur: Manifest | null, project: string, input: BeginInput, 
     findings: input.findings, allow_secrets: input.allow_secrets, source: input.source, pending_meta: meta,
   });
   m.updated = now;
-  return { doc: m, result: { n } };
+  return { doc: m, result: { id: entry.id, n } };
 }
 
 function pickMeta(i: PublishMeta): PublishMeta {

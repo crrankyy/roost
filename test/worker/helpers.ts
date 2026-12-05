@@ -60,23 +60,23 @@ export const sha = async (s: string) =>
  * (kind, project, stream). `page` overrides the filing written into the page itself; `html` replaces the page.
  * `stage` stops before the commit, so a test can commit versions in any order.
  */
-export async function publishPage(jwt: string, project: string, id: string, o: {
+export async function publishPage(jwt: string, project: string, slug: string, o: {
   body?: Record<string, unknown>; page?: Record<string, string>; html?: string; content?: string; files?: Record<string, string>; stage?: boolean;
 } = {}) {
-  const b0: Record<string, unknown> = { kind: 'investigation', title: `T ${id}`, summary: 's', classification: { why: 'test', confirmed: true }, ...o.body };
+  const b0: Record<string, unknown> = { kind: 'investigation', title: `T ${slug}`, summary: 's', classification: { why: 'test', confirmed: true }, ...o.body };
   const stream = (b0.stream as string) ?? (b0.new_stream as any)?.id ?? (b0.proposed_stream as any)?.id ?? '';
   const html = o.html ?? page({ kind: b0.kind as string, project, stream, title: b0.title as string, body: o.content ?? '', ...o.page });
   const all = { 'index.html': html, ...o.files };
   const files = await Promise.all(Object.entries(all).map(async ([path, s]) => ({ path, size: new TextEncoder().encode(s).length, sha256: await sha(s) })));
   const api = (path: string, method: string, body: unknown) => call(path, { jwt, method, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } });
-  const b = await api('/api/publish', 'POST', { project, id, files, ...b0 });
+  const b = await api('/api/publish', 'POST', { project, slug, files, ...b0 });
   const begun = (await b.json()) as any;
-  if (b.status !== 201) return { status: b.status, body: begun };
+  if (b.status !== 201) return { status: b.status, body: begun, id: begun.id as string };
   for (const [path, s] of Object.entries(all)) {
     const r = await call(`${begun.put_base}${path}`, { jwt, method: 'PUT', body: s, headers: { 'content-type': path.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain' } });
     if (r.status !== 200) throw new Error(`PUT ${path}: ${r.status} ${await r.text()}`);
   }
-  if (o.stage) return { status: b.status, body: begun, put_base: begun.put_base as string };
+  if (o.stage) return { status: b.status, body: begun, id: begun.id as string, put_base: begun.put_base as string };
   const c = await api(`${begun.put_base}commit`, 'POST', {});
-  return { status: c.status, body: (await c.json()) as any, put_base: begun.put_base as string };
+  return { status: c.status, body: (await c.json()) as any, id: begun.id as string, put_base: begun.put_base as string };
 }

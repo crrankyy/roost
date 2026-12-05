@@ -58,7 +58,7 @@ describe('legacy chrome (versions from before report-builder) is unchanged', () 
 
 describe('hosted: a report-builder version under Roost\'s bar', () => {
   beforeAll(async () => {
-    const r = await publishPage(svc, 'ch', '2026-10-29-chrome', { body: { kind: 'architecture', title: 'Chrome test', change_note: 'Ported to report-builder' } });
+    const r = await publishPage(svc, 'ch', 'chrome', { body: { kind: 'architecture', title: 'Chrome test', change_note: 'Ported to report-builder' } });
     expect(r.status, JSON.stringify(r.body)).toBe(200);
   });
   it('sets data-host and the bar\'s geometry before the report\'s scripts, mounts the bar, adds no lynx CSS', async () => {

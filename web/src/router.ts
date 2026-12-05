@@ -1,6 +1,6 @@
 // Path routes, the same URLs the Worker has always served: /, /p/<project>/, /p/<project>/stream/<s>/,
 // /p/<project>/kind/<k>/, /kind/<k>/, /triage, plus /reports, /pinned, /archive and /triage/<id>.
-// A report is not a screen here: it is its own page at /p/<project>/r/<slug>/, served by the Worker under the bar.
+// A report is not a screen here: it is its own page at /p/<project>/r/<id>/, served by the Worker under the bar.
 import * as React from 'react';
 import { KINDS, type Kind } from '@roost/ui';
 import type { Filters } from './store';
