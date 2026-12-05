@@ -182,7 +182,9 @@ async function fakeRoost(t, answer) {
     for await (const chunk of req) body += chunk;
     const hit = { method: req.method, url: req.url, body };
     seen.push(hit);
-    const [status, data] = answer(hit, seen);
+    const answered = answer(hit, seen);
+    if (answered === 'drop') return req.socket.destroy();
+    const [status, data] = answered;
     res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -208,6 +210,21 @@ test('requests: a stream change that meets 5xx is sent once and fails', async (t
   const r = await roost('stream', 'create', 'alpha', 'perf');
   assert.equal(r.code, EXIT.failure);
   assert.equal(r.out.error.status, 503);
+  assert.deepEqual(seen.map((h) => `${h.method} ${h.url}`), ['POST /api/stream/alpha/perf']);
+});
+
+test('requests: a GET whose connection drops is retried until it succeeds', async (t) => {
+  const { seen, roost } = await fakeRoost(t, (_hit, all) => (all.length < 3 ? 'drop' : [200, { projects: [] }]));
+  const r = await roost('project', 'list');
+  assert.equal(r.code, EXIT.ok);
+  assert.equal(seen.length, 3);
+});
+
+test('requests: a stream change whose connection drops is sent once and fails', async (t) => {
+  const { seen, roost } = await fakeRoost(t, () => 'drop');
+  const r = await roost('stream', 'create', 'alpha', 'perf');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(r.out.error.code, 'network');
   assert.deepEqual(seen.map((h) => `${h.method} ${h.url}`), ['POST /api/stream/alpha/perf']);
 });
 
