@@ -321,6 +321,16 @@ test('publish: a commit that meets manifest contention (409 cas_exhausted) is re
   assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 2);
 });
 
+test('publish: a commit whose connection drops is retried and succeeds', async (t) => {
+  let commits = 0;
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => (++commits === 1
+    ? 'drop'
+    : [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false }])));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 2);
+});
+
 test('requests: a registry change that meets 5xx is sent once and fails', async (t) => {
   const { seen, roost } = await fakeRoost(t, ({ method }) => (method === 'PUT' ? [503, {}] : [200, { projects: [] }]));
   const r = await roost('project', 'add', 'beta');
