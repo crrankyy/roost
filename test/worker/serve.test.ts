@@ -34,17 +34,17 @@ describe('Access', () => {
   it.each(paths)('403 without a token: %s', async (p) => {
     expect((await call(p)).status).toBe(403);
   });
-  it('403 on a bad signature, wrong aud, wrong issuer, expired, unknown kid', async () => {
-    const good = await browser();
-    const bad = [
-      good.slice(0, -4) + 'AAAA',
-      await token({ email: 'a@b.c', aud: ['other'] }),
-      await token({ email: 'a@b.c', iss: 'https://evil.cloudflareaccess.com' }),
-      await token({ email: 'a@b.c', exp: Math.floor(Date.now() / 1000) - 3600 }),
-      await token({ email: 'a@b.c' }, 'nope'),
-      'not.a.jwt',
-    ];
-    for (const jwt of bad) expect((await call('/api/whoami', { jwt })).status).toBe(403);
+  const now = () => Math.floor(Date.now() / 1000);
+  it.each([
+    ['a bad signature', async () => (await browser()).slice(0, -4) + 'AAAA'],
+    ['the wrong aud', () => token({ email: 'a@b.c', aud: ['other'] })],
+    ['the wrong issuer', () => token({ email: 'a@b.c', iss: 'https://evil.cloudflareaccess.com' })],
+    ['an expired token', () => token({ email: 'a@b.c', exp: now() - 3600 })],
+    ['a token that is not valid yet', () => token({ email: 'a@b.c', nbf: now() + 3600 })],
+    ['an unknown kid', () => token({ email: 'a@b.c' }, 'nope')],
+    ['a string that is not a JWT', async () => 'not.a.jwt'],
+  ])('403 on %s', async (_, make) => {
+    expect((await call('/api/whoami', { jwt: await make() })).status).toBe(403);
   });
   it('identifies browser and service tokens', async () => {
     expect(await (await call('/api/whoami', { jwt: await browser() })).json()).toEqual({ identity: 'browser', email: 'owner@example.com' });

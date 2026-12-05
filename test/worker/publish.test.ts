@@ -100,6 +100,99 @@ describe('publish', () => {
     expect((await call(`${b.body.put_base}index.html`, { jwt: svc, method: 'PUT', body: abc })).status).toBe(409);
   });
 
+  const keyed = async (id: string, upload?: unknown) => {
+    const html = page({ project: 'alpha', title: 't' });
+    const body = { project: 'alpha', id, kind: 'investigation', title: 't', files: [{ path: 'index.html', size: html.length, sha256: await sha(html) }], ...(upload === undefined ? {} : { upload }) };
+    return { html, body };
+  };
+
+  it('a retried begin with the same upload key gets the same pending version', async () => {
+    const { body } = await keyed('2026-12-06-retry', 'a'.repeat(64));
+    const first = await api('/api/publish', 'POST', body);
+    const again = await api('/api/publish', 'POST', { ...body, change_note: 'retried' });
+    expect(first.status).toBe(201);
+    expect(again.body).toEqual(first.body);
+    const e = (await manifest('alpha')).reports.find((r) => r.id === '2026-12-06-retry')!;
+    expect(e.versions.map((v) => [v.n, v.state, v.change_note])).toEqual([[1, 'pending', 'retried']]);
+  });
+
+  it('the same upload key after its version went live makes a new version', async () => {
+    const { html, body } = await keyed('2026-12-06-relive', 'b'.repeat(64));
+    const first = await api('/api/publish', 'POST', body);
+    expect((await call(`${first.body.put_base}index.html`, { jwt: svc, method: 'PUT', body: html })).status).toBe(200);
+    expect((await api(`${first.body.put_base}commit`, 'POST', {})).body.state).toBe('live');
+    const again = await api('/api/publish', 'POST', body);
+    expect(again.body.version).toBe(2);
+  });
+
+  it('the same upload key after its version was quarantined, or rejected, makes a new version', async () => {
+    const leak = { unattended: true, findings: [{ file: 'index.html', line: 1, kind: 'k', masked: 'm' }] };
+    const web = await browser();
+    for (const [id, reject] of [['2026-12-06-requar', false], ['2026-12-06-rerej', true]] as const) {
+      const upload = (reject ? 'c' : 'd').repeat(64);
+      expect((await publishPage(svc, 'alpha', id, { content: 'A', body: { ...leak, upload } })).body.state).toBe('quarantined');
+      if (reject) expect((await call(`/api/triage/alpha/${id}`, { jwt: web, method: 'POST', body: JSON.stringify({ action: 'reject' }), headers: { 'content-type': 'application/json', origin: 'https://roost.test' } })).status).toBe(200);
+      const again = await publishPage(svc, 'alpha', id, { content: 'A', body: { upload, allow_secrets: true, findings: leak.findings } });
+      expect(again.body, id).toMatchObject({ version: 2, state: 'live' });
+    }
+  });
+
+  it('a retried begin reuses its version only when nothing was begun after it', async () => {
+    const id = '2026-12-06-after';
+    const leak = { unattended: true, findings: [{ file: 'index.html', line: 1, kind: 'k', masked: 'm' }] };
+    await publishPage(svc, 'alpha', id, { content: 'CONTENT-K', body: { upload: '1'.repeat(64) }, stage: true });
+    expect((await publishPage(svc, 'alpha', id, { content: 'CONTENT-L', body: { ...leak, upload: '2'.repeat(64) } })).body.state).toBe('quarantined');
+    const k = await publishPage(svc, 'alpha', id, { content: 'CONTENT-K', body: { upload: '1'.repeat(64) } });
+    expect(k.body).toMatchObject({ version: 3, state: 'live' });
+    expect(await (await call(k.body.url, { jwt: await browser() })).text()).toContain('CONTENT-K');
+  });
+
+  it('a retried begin carries the retry\'s flags, findings, source and filing', async () => {
+    const findings = [{ file: 'index.html', line: 1, kind: 'k', masked: 'm' }];
+    const staged = (id: string, upload: string) => publishPage(svc, 'alpha', id, { content: 'A', body: { upload, unattended: true, findings, tags: ['first'] }, stage: true });
+    await staged('2026-12-06-reflags', '3'.repeat(64));
+    const attended = await publishPage(svc, 'alpha', '2026-12-06-reflags', { content: 'A', body: { upload: '3'.repeat(64), tags: ['retried'] } });
+    expect(attended.body).toMatchObject({ version: 1, state: 'live' });
+    const e = (await manifest('alpha')).reports.find((r) => r.id === '2026-12-06-reflags')!;
+    expect({ tags: e.tags, unattended: e.versions[0].source.unattended, findings: e.versions[0].findings }).toEqual({ tags: ['retried'], unattended: false, findings: [] });
+    await staged('2026-12-06-reallow', '4'.repeat(64));
+    const allowed = await publishPage(svc, 'alpha', '2026-12-06-reallow', { content: 'A', body: { upload: '4'.repeat(64), unattended: true, findings, allow_secrets: true } });
+    expect(allowed.body).toMatchObject({ version: 1, state: 'live' });
+  });
+
+  it('a pending version older than the live one is not reused: the republish becomes the newest', async () => {
+    const id = '2026-12-06-stale';
+    await publishPage(svc, 'alpha', id, { content: 'CONTENT-A', body: { upload: 'e'.repeat(64) }, stage: true });
+    await publishPage(svc, 'alpha', id, { content: 'CONTENT-B', body: { upload: 'f'.repeat(64) } });
+    const a = await publishPage(svc, 'alpha', id, { content: 'CONTENT-A', body: { upload: 'e'.repeat(64) } });
+    expect(a.body).toMatchObject({ version: 3, state: 'live' });
+    const e = (await manifest('alpha')).reports.find((r) => r.id === id)!;
+    expect({ latest: e.latest, states: e.versions.map((v) => [v.n, v.state]) }).toEqual({ latest: 3, states: [[1, 'pending'], [2, 'live'], [3, 'live']] });
+    expect(await (await call(a.body.url, { jwt: await browser() })).text()).toContain('CONTENT-A');
+  });
+
+  it('refuses a malformed upload key and still takes a begin without one', async () => {
+    for (const upload of ['A'.repeat(64), 'a'.repeat(63), crypto.randomUUID(), 7, null, ['a'.repeat(64)], 'a'.repeat(65), `x${'a'.repeat(64)}`]) {
+      const r = await api('/api/publish', 'POST', (await keyed('2026-12-06-badkey', upload)).body);
+      expect(r.status, String(upload)).toBe(400);
+      expect(r.body.error).toMatchObject({ code: 'bad_field', field: 'upload' });
+    }
+    const old = await api('/api/publish', 'POST', (await keyed('2026-12-06-nokey')).body);
+    expect(old.status).toBe(201);
+    expect(old.body.version).toBe(1);
+  });
+
+  it('a reused key keeps the files its first begin declared: other bytes get sha_mismatch', async () => {
+    const { body } = await keyed('2026-12-06-keepfiles', '5'.repeat(64));
+    const first = await api('/api/publish', 'POST', body);
+    const other = 'different bytes';
+    const again = await api('/api/publish', 'POST', { ...body, files: [{ path: 'index.html', size: other.length, sha256: await sha(other) }] });
+    expect(again.body.version).toBe(first.body.version);
+    const put = await call(`${again.body.put_base}index.html`, { jwt: svc, method: 'PUT', body: other });
+    expect(put.status).toBe(422);
+    expect((await put.json<any>()).error.code).toBe('sha_mismatch');
+  });
+
   it('new streams: created when attended, only proposed when unattended', async () => {
     const a = await publish('alpha', '2026-10-29-s1', 's', { new_stream: { id: 'auth', title: 'Auth', description: 'auth work' } });
     expect(a.status).toBe(200);

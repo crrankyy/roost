@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
@@ -158,4 +161,141 @@ test('ntfy request carries metadata only and tags by need', async () => {
   assert.match(r.init.headers.Title, /^=\?UTF-8\?B\?/);
   assert.equal(r.init.body, 'Payments API · audit · needs you');
   assert.equal(ntfyRequest(cfg, { title: 'Plain', project: 'P', kind: 'plan', url: 'u', needsYou: false }).init.headers.Tags, 'published');
+});
+
+test('upload key: the same id and files give the same key in any order; any change gives a new one', async () => {
+  const { uploadKey } = await import('../../cli/roost.mjs');
+  const id = '2026-12-06-retry';
+  const files = [{ path: 'index.html', sha256: 'a'.repeat(64) }, { path: 'assets/x.svg', sha256: 'b'.repeat(64) }];
+  const key = uploadKey(id, files);
+  assert.equal(key, createHash('sha256').update(`${id}\nassets/x.svg\t${'b'.repeat(64)}\nindex.html\t${'a'.repeat(64)}\n`).digest('hex'));
+  assert.equal(uploadKey(id, [...files].reverse()), key);
+  assert.notEqual(uploadKey('2026-12-06-other', files), key);
+  assert.notEqual(uploadKey(id, [{ ...files[0], path: 'main.html' }, files[1]]), key);
+  assert.notEqual(uploadKey(id, [{ ...files[0], sha256: 'c'.repeat(64) }, files[1]]), key);
+});
+
+async function fakeRoost(t, answer) {
+  const seen = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const hit = { method: req.method, url: req.url, body };
+    seen.push(hit);
+    const answered = answer(hit, seen);
+    if (answered === 'drop') return req.socket.destroy();
+    const [status, data] = answered;
+    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const home = mkdtempSync(join(tmpdir(), 'roost-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { PATH: process.env.PATH, HOME: home, ROOST_URL: `http://127.0.0.1:${server.address().port}` };
+  const roost = (...args) => new Promise((resolve) => {
+    execFile(process.execPath, ['cli/roost.mjs', ...args, '--json'], { env }, (err, stdout) => resolve({ code: err ? err.code : 0, out: JSON.parse(stdout) }));
+  });
+  return { seen, roost };
+}
+
+test('requests: a GET that meets 5xx is retried until it succeeds', async (t) => {
+  const { seen, roost } = await fakeRoost(t, (_hit, all) => (all.length < 3 ? [503, {}] : [200, { projects: [] }]));
+  const r = await roost('project', 'list');
+  assert.equal(r.code, EXIT.ok);
+  assert.deepEqual(seen.map((h) => `${h.method} ${h.url}`), ['GET /api/registry', 'GET /api/registry', 'GET /api/registry']);
+});
+
+test('requests: a stream change that meets 5xx is sent once and fails', async (t) => {
+  const { seen, roost } = await fakeRoost(t, () => [503, { error: { code: 'internal' } }]);
+  const r = await roost('stream', 'create', 'alpha', 'perf');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(r.out.error.status, 503);
+  assert.deepEqual(seen.map((h) => `${h.method} ${h.url}`), ['POST /api/stream/alpha/perf']);
+});
+
+test('requests: a GET whose connection drops is retried until it succeeds', async (t) => {
+  const { seen, roost } = await fakeRoost(t, (_hit, all) => (all.length < 3 ? 'drop' : [200, { projects: [] }]));
+  const r = await roost('project', 'list');
+  assert.equal(r.code, EXIT.ok);
+  assert.equal(seen.length, 3);
+});
+
+test('requests: a stream change whose connection drops is sent once and fails', async (t) => {
+  const { seen, roost } = await fakeRoost(t, () => 'drop');
+  const r = await roost('stream', 'create', 'alpha', 'perf');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(r.out.error.code, 'network');
+  assert.deepEqual(seen.map((h) => `${h.method} ${h.url}`), ['POST /api/stream/alpha/perf']);
+});
+
+test('publish: a begin that meets 5xx is retried with the same upload key', async (t) => {
+  const { uploadKey } = await import('../../cli/roost.mjs');
+  let begins = 0;
+  const { seen, roost } = await fakeRoost(t, ({ method, url, body }) => {
+    if (url === '/api/registry') return [200, { projects: [{ id: 'alpha', title: 'Alpha', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }];
+    if (url === '/api/manifest/alpha') return [200, { project: 'alpha', streams: [], reports: [] }];
+    if (url === '/api/publish') {
+      if (++begins === 1) return [503, {}];
+      const b = JSON.parse(body);
+      return [201, { upload: b.upload, id: b.id, version: 1, put_base: `/api/publish/alpha/${b.id}/1/${b.upload}/` }];
+    }
+    if (method === 'PUT') return [200, { ok: true }];
+    if (url.endsWith('/commit')) return [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false, index_stale: false }];
+    return [404, {}];
+  });
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  const sent = seen.filter((h) => h.url === '/api/publish').map((h) => JSON.parse(h.body));
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent.map((b) => b.upload), [sent[0].upload, sent[0].upload]);
+  assert.match(String(sent[0].upload), /^[0-9a-f]{64}$/);
+  assert.equal(sent[0].upload, uploadKey(sent[0].id, sent[0].files));
+});
+
+test('publish: each file PUT, the commit and the reindex that meet 5xx are retried', async (t) => {
+  const { seen, roost } = await fakeRoost(t, ({ method, url, body }, all) => {
+    const first = all.filter((h) => h.method === method && h.url === url).length === 1;
+    if (url === '/api/registry') return [200, { projects: [{ id: 'alpha', title: 'Alpha', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }];
+    if (url === '/api/manifest/alpha') return [200, { project: 'alpha', streams: [], reports: [] }];
+    if (url === '/api/publish') {
+      const b = JSON.parse(body);
+      return [201, { upload: b.upload, id: b.id, version: 1, put_base: `/api/publish/alpha/${b.id}/1/${b.upload}/` }];
+    }
+    if (first) return [503, {}];
+    if (method === 'PUT') return [200, { ok: true }];
+    if (url.endsWith('/commit')) return [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false, index_stale: true }];
+    if (url === '/api/reindex') return [200, { ok: true }];
+    return [404, {}];
+  });
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  const count = (pred) => seen.filter(pred).length;
+  const puts = [...new Set(seen.filter((h) => h.method === 'PUT').map((h) => h.url))];
+  assert.ok(puts.length >= 2);
+  for (const u of puts) assert.equal(count((h) => h.method === 'PUT' && h.url === u), 2, u);
+  assert.equal(count((h) => h.url.endsWith('/commit')), 2);
+  assert.equal(count((h) => h.url === '/api/reindex'), 2);
+});
+
+test('publish: a commit that keeps meeting 5xx is sent three times, by its own loop', async (t) => {
+  const { seen, roost } = await fakeRoost(t, ({ method, url, body }) => {
+    if (url === '/api/registry') return [200, { projects: [{ id: 'alpha', title: 'Alpha', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }];
+    if (url === '/api/manifest/alpha') return [200, { project: 'alpha', streams: [], reports: [] }];
+    if (url === '/api/publish') {
+      const b = JSON.parse(body);
+      return [201, { upload: b.upload, id: b.id, version: 1, put_base: `/api/publish/alpha/${b.id}/1/${b.upload}/` }];
+    }
+    if (method === 'PUT') return [200, { ok: true }];
+    return [503, {}];
+  });
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 3);
+});
+
+test('requests: a registry change that meets 5xx is sent once and fails', async (t) => {
+  const { seen, roost } = await fakeRoost(t, ({ method }) => (method === 'PUT' ? [503, {}] : [200, { projects: [] }]));
+  const r = await roost('project', 'add', 'beta');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(seen.filter((h) => h.method === 'PUT').length, 1);
 });
