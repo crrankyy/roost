@@ -459,12 +459,17 @@ async function cmdPublish({ pos, flags }, cfg, log) {
   });
   let done;
   for (let attempt = 0; ; attempt++) {
-    try { done = (await req(`${begun.put_base}commit`, { method: 'POST', body: {} })).data; break; } catch (e) { if (attempt >= 2) throw e; }
+    try { done = (await req(`${begun.put_base}commit`, { method: 'POST', body: {} })).data; break; } catch (e) { if (attempt >= 2 || !retryableCommit(e)) throw e; }
   }
   const url = cfg.url + done.url;
   const notified = await notifyPublish(cfg, { title, project: projectRec.title, kind, url, needsYou: !!done.triage }, log);
   log(`${done.state === 'quarantined' ? 'Quarantined (needs review in /triage)' : 'Published'}: ${url}`);
   return { code: EXIT.ok, out: { ok: true, url, project, id, version: done.version, state: done.state, triage: done.triage, notified, match: resolved.match, warnings } };
+}
+
+function retryableCommit(e) {
+  const { status, code } = e.extra?.error ?? {};
+  return !(status >= 400 && status < 500) || (status === 409 && code === 'cas_exhausted');
 }
 
 async function cmdProject({ pos, flags }, cfg, log) {
