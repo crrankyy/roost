@@ -273,6 +273,8 @@ describe('publish anyway applies what the triage card shows', () => {
     await stream('oldkind', { op: 'create' });
     expect((await card(id)).kind).toBe('investigation');
     expect(await listedItem(id)).toMatchObject({ kind: 'investigation' });
+    const hub = await (await call('/api/hub', { jwt: web })).json<any>();
+    expect(hub.reports.find((r: any) => r.id === `tri/${id}`).kind).toBe('investigation');
   });
 
   it('a new stream created by someone else before commit still files the report there', async () => {
