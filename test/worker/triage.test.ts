@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:test';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { browser, call, publishPage, service, setupAccess } from './helpers';
+// @ts-expect-error: a plain .mjs fixture, shared with the CLI tests
+import { page } from '../fixtures/filing.mjs';
 
 let svc = '', web = '';
 const R2 = (env as any).REPORTS as R2Bucket;
@@ -83,5 +85,55 @@ describe('triage', () => {
     expect(again.version).toBe(2);
     expect(await R2.head('p/tri/r/2026-10-29-mover/v2/index.html')).not.toBeNull();
     expect((await j(svc, '/api/raw/dest/2026-10-29-mover/v1/index.html')).status).toBe(200);
+  });
+});
+
+describe('a quarantined version never describes the live report', () => {
+  const version = (id: string, title: string, lead: string, body: Record<string, unknown> = {}, stage = false) =>
+    publishPage(svc, 'tri', id, {
+      stage, body: { kind: 'benchmark', title, ...body },
+      html: page({ kind: 'benchmark', project: 'tri', title, body: 'AKIAIOSFODNN7EXAMPLE' }).replace(/<p class="lead">[\s\S]*?<\/p>/, `<p class="lead">${lead}</p>`),
+    });
+  const leaky = { unattended: true, findings: [{ file: 'index.html', line: 1, kind: 'aws-access-key', masked: '••••MPLE' }], classification: { why: 'leaky run' } };
+  const described = async (id: string) => {
+    const e = (await manifest('tri')).reports.find((r: any) => r.id === id);
+    return { title: e.title, summary: e.summary, latest: e.latest, states: e.versions.map((v: any) => v.state) };
+  };
+  const pendingMeta = async (id: string) => (await manifest('tri')).reports.find((r: any) => r.id === id).versions.filter((v: any) => v.pending_meta).map((v: any) => v.n);
+  const listed = async (id: string) => (await index()).reports.find((r: any) => r.id === id);
+
+  it('a quarantined v2 leaves v1 describing the report, and reject keeps it that way', async () => {
+    const id = '2026-12-05-probe';
+    await version(id, 'Good title', 'Good summary');
+    await version(id, 'Leaky title', 'Leaky summary', leaky);
+    expect(await described(id)).toEqual({ title: 'Good title', summary: 'Good summary', latest: 1, states: ['live', 'quarantined'] });
+    expect(await listed(id)).toMatchObject({ title: 'Good title', summary: 'Good summary', version: 1 });
+    const hub = await (await call('/api/hub', { jwt: web })).json<any>();
+    expect(hub.triage.find((t: any) => t.id === `tri/${id}`)).toMatchObject({ why: 'leaky run' });
+    await act(`tri/${id}`, { action: 'reject' });
+    expect(await described(id)).toEqual({ title: 'Good title', summary: 'Good summary', latest: 1, states: ['live', 'rejected'] });
+    expect(await pendingMeta(id)).toEqual([]);
+    expect(await listed(id)).toMatchObject({ title: 'Good title', version: 1 });
+  });
+
+  it('publish anyway makes the quarantined v2 describe the report', async () => {
+    const id = '2026-12-05-probe-publish';
+    await version(id, 'Good title', 'Good summary');
+    await version(id, 'Leaky title', 'Leaky summary', leaky);
+    await act(`tri/${id}`, { action: 'publish' });
+    expect(await described(id)).toEqual({ title: 'Leaky title', summary: 'Leaky summary', latest: 2, states: ['live', 'live'] });
+    expect(await pendingMeta(id)).toEqual([]);
+    expect((await manifest('tri')).reports.find((r: any) => r.id === id).classification).toMatchObject({ triage: false, confirmed: true, by: 'user' });
+    expect(await listed(id)).toMatchObject({ title: 'Leaky title', version: 2 });
+  });
+
+  it('an older version committed after a newer one does not describe the report', async () => {
+    const id = '2026-12-05-late';
+    const one = await version(id, 'First title', 'First summary', {}, true);
+    const two = await version(id, 'Second title', 'Second summary', {}, true);
+    expect((await j(svc, `${two.put_base}commit`, 'POST', {})).status).toBe(200);
+    expect((await j(svc, `${one.put_base}commit`, 'POST', {})).status).toBe(200);
+    expect(await described(id)).toEqual({ title: 'Second title', summary: 'Second summary', latest: 2, states: ['live', 'live'] });
+    expect(await listed(id)).toMatchObject({ title: 'Second title', version: 2 });
   });
 });

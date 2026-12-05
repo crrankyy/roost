@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import {
-  KINDS, filingProblem, globToRegex, lint, listFiles, mask, normaliseRemote, parseArgs, readFiling, resolveProject, scanSecrets, slugify,
+  EXIT, KINDS, filingProblem, globToRegex, lint, listFiles, mask, normaliseRemote, parseArgs, readFiling, resolveProject, scanSecrets, slugify,
 } from '../../cli/roost.mjs';
 import { expected, page } from '../fixtures/filing.mjs';
 
@@ -110,6 +110,37 @@ test('secrets: no false positives on the design system or the reference report',
   const files = [...walk('docs/design-system').filter((f) => !f.path.endsWith('.min.js') && f.path !== 'bundle.js'), { path: 'index.html', abs: 'docs/reference/memory-research.html', size: 1 }];
   const found = scanSecrets(files);
   assert.deepEqual(found.map((x) => `${x.abs ?? ''}${x.file}:${x.line} ${x.kind} ${x.masked}`), []);
+});
+
+test('secrets: every file is scanned whatever its name, unless it is binary', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'roost-leaky-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'leak.log'), `push failed with ghp_${'x7Kq2Lm9Pz'.repeat(4)}\n`);
+  writeFileSync(join(dir, 'id.pem'), '-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\n');
+  writeFileSync(join(dir, 'cfg.toml'), '[db]\npassword = "q8Zr4Tn1Wx6Vb3Kc9Hy2Lp5Mf7Gd0Sj4Ae"\n');
+  writeFileSync(join(dir, 'NOTES'), 'deploy key AKIAIOSFODNN7EXAMPLE\n');
+  writeFileSync(join(dir, 'core'), Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 0, 0, 0]), Buffer.from(' AKIAIOSFODNN7EXAMPLE\n')]));
+  const flagged = [...new Set(scanSecrets(listFiles(dir)).map((x) => x.file))].sort();
+  assert.deepEqual(flagged, ['NOTES', 'cfg.toml', 'id.pem', 'leak.log']);
+});
+
+test('listFiles: a link inside the folder is listed; one that leaves it, or leads nowhere, is refused', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'roost-links-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'outside.txt'), 'not for publishing');
+  mkdirSync(join(root, 'reportx'));
+  writeFileSync(join(root, 'reportx', 'sibling.txt'), 'not for publishing either');
+  const report = (name, link) => {
+    const dir = join(root, name);
+    mkdirSync(dir);
+    writeFileSync(join(dir, 'index.html'), '<title>x</title>');
+    symlinkSync(link, join(dir, 'notes.txt'));
+    return dir;
+  };
+  assert.deepEqual(listFiles(report('inside', 'index.html')).map((f) => f.path), ['index.html', 'notes.txt']);
+  assert.throws(() => listFiles(report('report', '../outside.txt')), { exitCode: EXIT.invalid });
+  assert.throws(() => listFiles(report('repor', '../reportx/sibling.txt')), { exitCode: EXIT.invalid });
+  assert.throws(() => listFiles(report('dangling', 'missing.txt')), { exitCode: EXIT.invalid });
 });
 
 test('lint: the skill\'s samples, built, have no blocking errors', () => {
