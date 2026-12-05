@@ -80,11 +80,12 @@ describe('hosted: a report-builder version under Roost\'s bar', () => {
     expect(v1).toContain('rh-pill');
     expect(v1).toContain('Viewing v1 of 3');
   });
-  it('the hub data: pins, unread, legacy flag', async () => {
+  it('the hub data: pins and unread, and no legacy flag', async () => {
     await j(web, '/api/pin', 'POST', { ref: 'ch/2026-10-29-chrome', pinned: true }, origin);
     await (env as any).STATE.put('seen', JSON.stringify({ last_visit: '2000-01-01T00:00:00Z', opened: [] }));
     const hub = await (await call('/api/hub', { jwt: web })).json<any>();
-    expect(hub.reports.find((r: any) => r.id === 'ch/2026-10-29-chrome')).toMatchObject({ pinned: true, unread: true, legacy: false, claim: 'Refresh tokens expire early & silently' });
+    expect(hub.reports.find((r: any) => r.id === 'ch/2026-10-29-chrome')).toMatchObject({ pinned: true, unread: true, claim: 'Refresh tokens expire early & silently' });
+    expect(hub.reports[0]).not.toHaveProperty('legacy');
     await call('/p/ch/r/2026-10-29-chrome/', { jwt: web }); // opening it marks it seen
     await (env as any).STATE.put('seen', JSON.stringify({ last_visit: '2000-01-01T00:00:00Z', opened: ['ch/2026-10-29-chrome'] }));
     expect((await (await call('/api/hub', { jwt: web })).json<any>()).reports.find((r: any) => r.id === 'ch/2026-10-29-chrome').unread).toBe(false);
