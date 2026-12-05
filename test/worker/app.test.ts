@@ -62,6 +62,30 @@ describe('the hub app', () => {
   });
 });
 
+describe('viewer POSTs', () => {
+  const ref = 'pg/2026-10-29-visible';
+  const pins = () => (env as any).STATE.get('pins', 'json') as Promise<string[] | null>;
+  const pin = (headers: Record<string, string>) => j(web, '/api/pin', 'POST', { ref }, headers);
+
+  it.each([
+    ['no Origin', {}],
+    ['Origin: null', { origin: 'null' }],
+    ['a look-alike host', { origin: 'https://roost.test.evil.com' }],
+    ['another scheme', { origin: 'http://roost.test' }],
+  ])('refuses %s and changes nothing', async (_, headers) => {
+    const before = await pins();
+    const res = await pin(headers);
+    expect(res.status).toBe(403);
+    expect((await res.json<any>()).error.code).toBe('bad_origin');
+    expect(await pins()).toEqual(before);
+  });
+
+  it('accepts the exact origin', async () => {
+    expect((await pin(origin)).status).toBe(200);
+    expect(await pins()).toEqual([ref]);
+  });
+});
+
 describe('fonts', () => {
   it('uploads are create-if-absent and immutable; served immutably behind Access', async () => {
     const put = (s: string) => call('/api/fonts/v1/report-type.css', { jwt: svc, method: 'PUT', body: s, headers: { 'content-type': 'text/css; charset=utf-8' } });
