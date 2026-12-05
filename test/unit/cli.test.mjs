@@ -252,6 +252,50 @@ test('publish: a begin that meets 5xx is retried with the same upload key', asyn
   assert.equal(sent[0].upload, uploadKey(sent[0].id, sent[0].files));
 });
 
+const alpha = [200, { projects: [{ id: 'alpha', title: 'Alpha', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }];
+
+test('publish: begin names the report by slug; the uploads, the commit and the output use the id the server returns', async (t) => {
+  const { uploadKey } = await import('../../cli/roost.mjs');
+  const opaque = '2026-12-06-k3x9q2m7vb';
+  const { seen, roost } = await fakeRoost(t, ({ method, url, body }) => {
+    if (url === '/api/registry') return alpha;
+    if (url === '/api/manifest/alpha') return [200, { project: 'alpha', streams: [], reports: [] }];
+    if (url === '/api/publish') {
+      const b = JSON.parse(body);
+      return [201, { upload: b.upload, id: opaque, version: 1, put_base: `/api/publish/alpha/${opaque}/1/${b.upload}/` }];
+    }
+    if (method === 'PUT') return [200, { ok: true }];
+    if (url.endsWith('/commit')) return [200, { url: `/p/alpha/r/${opaque}/`, project: 'alpha', id: opaque, version: 1, state: 'live', triage: false, index_stale: false }];
+    return [404, {}];
+  });
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.equal(r.out.id, opaque);
+  assert.ok(r.out.url.endsWith(`/p/alpha/r/${opaque}/`), r.out.url);
+  const sent = JSON.parse(seen.find((h) => h.url === '/api/publish').body);
+  assert.equal(sent.slug, 'token-expiry');
+  assert.equal('id' in sent, false);
+  assert.equal(sent.upload, uploadKey('token-expiry', sent.files));
+  const after = seen.slice(seen.findIndex((h) => h.url === '/api/publish') + 1);
+  assert.ok(after.length >= 2);
+  for (const h of after) assert.ok(h.url.startsWith(`/api/publish/alpha/${opaque}/1/${sent.upload}/`), h.url);
+});
+
+test('publish --dry-run: a republish is recognised by its slug\'s hash; a new report has no id until the server gives it one', async (t) => {
+  const opaque = '2026-12-01-p7d2x9q4mz';
+  const known = { id: opaque, slug_hash: createHash('sha256').update('token-expiry').digest('hex'), created: '2026-12-01T00:00:00Z' };
+  for (const [reports, proposal] of [[[known], { id: opaque, republish: true }], [[], { id: null, republish: false }]]) {
+    const { roost } = await fakeRoost(t, ({ url }) => {
+      if (url === '/api/registry') return alpha;
+      if (url === '/api/manifest/alpha') return [200, { project: 'alpha', streams: [], reports }];
+      return [404, {}];
+    });
+    const r = await roost('publish', 'test/fixtures/good', '--confirmed', '--dry-run');
+    assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+    assert.deepEqual({ id: r.out.proposal.id, republish: r.out.proposal.republish }, proposal);
+  }
+});
+
 test('publish: each file PUT, the commit and the reindex that meet 5xx are retried', async (t) => {
   const { seen, roost } = await fakeRoost(t, ({ method, url, body }, all) => {
     const first = all.filter((h) => h.method === method && h.url === url).length === 1;
