@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -32,6 +32,45 @@ test('install.sh fails loudly, and installs nothing, when cli/roost.mjs is missi
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /missing .*cli\/roost\.mjs/);
   assert.equal(existsSync(join(home, '.claude/skills/roost-report')), false);
+});
+
+const scratchRepo = (t, home) => {
+  const scratch = mkdtempSync(join(tmpdir(), 'roost-repo-'));
+  t.after(() => { spawnSync('chmod', ['-R', 'u+rwX', scratch]); rmSync(home, { recursive: true, force: true }); rmSync(scratch, { recursive: true, force: true }); });
+  for (const d of ['scripts', 'skill', 'cli']) cpSync(join(repo, d), join(scratch, d), { recursive: true });
+  return scratch;
+};
+
+test('install.sh fails loudly, and installs nothing, when SKILL.md is missing', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'roost-install-'));
+  const scratch = scratchRepo(t, home);
+  rmSync(join(scratch, 'skill/roost-report/SKILL.md'));
+  const r = run(join(scratch, 'scripts/install.sh'), home);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /missing .*SKILL\.md/);
+  assert.equal(existsSync(join(home, '.claude/skills/roost-report')), false);
+});
+
+const unreadable = { skip: process.getuid?.() === 0 ? 'root reads chmod 000 files and directories, so the copy cannot fail' : false };
+
+test('install.sh exits non-zero when copying a skill file fails mid-install', unreadable, (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'roost-install-'));
+  const scratch = scratchRepo(t, home);
+  const file = join(scratch, 'skill/roost-report/references/gallery.html');
+  chmodSync(file, 0o000);
+  const r = run(join(scratch, 'scripts/install.sh'), home);
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.match(r.stderr, /Permission denied/);
+});
+
+test('install.sh exits non-zero when it cannot list a skill directory, rather than skipping its files', unreadable, (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'roost-install-'));
+  const scratch = scratchRepo(t, home);
+  const dir = join(scratch, 'skill/roost-report/references');
+  chmodSync(dir, 0o000);
+  const r = run(join(scratch, 'scripts/install.sh'), home);
+  assert.notEqual(r.status, 0, r.stdout);
+  assert.match(r.stderr, /Permission denied/);
 });
 
 test('upload-fonts.mjs finds the CLI from the repo and from the installed skill', (t) => {
