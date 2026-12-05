@@ -72,6 +72,7 @@ describe('report ids', () => {
     const preview = await call(`/triage/preview/op/${begun.id}/v1/`, { jwt: web });
     expect(preview.status).toBe(200);
     expect(await preview.text()).toContain('AKIAIOSFODNN7EXAMPLE');
+    expect(JSON.stringify(await manifest())).not.toContain('slug' in ref ? ref.slug : ref.id.slice(11));
   });
 
   it('a second publish with the same slug lands on the same report as v2', async () => {
