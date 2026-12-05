@@ -66,11 +66,27 @@ const uploadKey = (v: unknown): string => {
   return v;
 };
 
-function parseBegin(b: any): BeginInput & { project: string } {
+const BASE32 = 'abcdefghijklmnopqrstuvwxyz234567';
+const opaqueId = () => `${now().slice(0, 10)}-${[...crypto.getRandomValues(new Uint8Array(10))].map((x) => BASE32[x & 31]).join('')}`;
+
+function slugFromTitleDerivedId(v: unknown): string {
+  const id = str(v, 'id', 71);
+  if (!REPORT_ID_RE.test(id) || id.length - 11 > 60) throw new ApiError(422, 'bad_id', 'id must be YYYY-MM-DD-<slug> with a slug of at most 60 characters', 'id');
+  return id.slice(11);
+}
+
+function parseSlug(b: any): string {
+  if (b.slug === undefined && b.id !== undefined) return slugFromTitleDerivedId(b.id);
+  const slug = str(b.slug, 'slug', 60);
+  if (!ID_RE.test(slug)) throw new ApiError(422, 'bad_id', 'slug must be kebab-case', 'slug');
+  return slug;
+}
+
+async function parseBegin(b: any): Promise<BeginInput & { project: string }> {
   const project = str(b.project, 'project', 64);
   if (!ID_RE.test(project)) throw new ApiError(422, 'bad_id', 'project must be kebab-case', 'project');
-  const id = str(b.id, 'id', 71);
-  if (!REPORT_ID_RE.test(id) || id.length - 11 > 60) throw new ApiError(422, 'bad_id', 'id must be YYYY-MM-DD-<slug> with a slug of at most 60 characters', 'id');
+  const slug = parseSlug(b);
+  const slug_hash = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(slug)));
   if (!KINDS.includes(b.kind)) throw new ApiError(422, 'unknown_kind', `Kind must be one of ${KINDS.join(', ')}`, 'kind');
   const files = b.files;
   if (!Array.isArray(files) || !files.length || files.length > MAX_FILES) throw new ApiError(400, 'bad_field', 'files must be a non-empty array', 'files');
@@ -104,7 +120,7 @@ function parseBegin(b: any): BeginInput & { project: string } {
     ? Object.fromEntries(Object.entries(b.typed).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v))) as Record<string, string | number | boolean>
     : {};
   return {
-    project, id, kind: b.kind, title: str(b.title, 'title', 200), summary: str(b.summary, 'summary', 500, true),
+    project, slug, slug_hash, new_id: opaqueId(), kind: b.kind, title: str(b.title, 'title', 200), summary: str(b.summary, 'summary', 500, true),
     stream: b.stream ? str(b.stream, 'stream', 64) : null,
     tags: Array.isArray(b.tags) ? b.tags.filter((t: unknown) => typeof t === 'string' && ID_RE.test(t)).slice(0, 20) : [],
     status: b.status === 'draft' ? 'draft' : 'final', typed, change_note: str(b.change_note, 'change_note', 500, true),
@@ -123,11 +139,11 @@ function parseBegin(b: any): BeginInput & { project: string } {
 }
 
 export async function publishBegin(req: Request, env: ApiEnv): Promise<Response> {
-  const input = parseBegin(await body<any>(req));
+  const input = await parseBegin(await body<any>(req));
   const p = await activeProject(env, input.project);
   if (p.status !== 'active') throw new ApiError(422, 'project_archived', `${p.id} is archived`, 'project');
-  const { n } = await casUpdate<Manifest, { n: number }>(env.REPORTS, manifestKey(input.project), (cur) => begin(cur, input.project, input, now()));
-  return json({ upload: input.upload, id: input.id, version: n, put_base: `/api/publish/${input.project}/${input.id}/${n}/${input.upload}/` }, 201);
+  const { id, n } = await casUpdate<Manifest, { id: string; n: number }>(env.REPORTS, manifestKey(input.project), (cur) => begin(cur, input.project, input, now()));
+  return json({ upload: input.upload, id, version: n, put_base: `/api/publish/${input.project}/${id}/${n}/${input.upload}/` }, 201);
 }
 
 async function pendingVersion(env: ApiEnv, project: string, id: string, n: number, upload: string) {

@@ -163,16 +163,16 @@ test('ntfy request carries metadata only and tags by need', async () => {
   assert.equal(ntfyRequest(cfg, { title: 'Plain', project: 'P', kind: 'plan', url: 'u', needsYou: false }).init.headers.Tags, 'published');
 });
 
-test('upload key: the same id and files give the same key in any order; any change gives a new one', async () => {
+test('upload key: the same slug and files give the same key in any order; any change gives a new one', async () => {
   const { uploadKey } = await import('../../cli/roost.mjs');
-  const id = '2026-12-06-retry';
+  const slug = 'retry';
   const files = [{ path: 'index.html', sha256: 'a'.repeat(64) }, { path: 'assets/x.svg', sha256: 'b'.repeat(64) }];
-  const key = uploadKey(id, files);
-  assert.equal(key, createHash('sha256').update(`${id}\nassets/x.svg\t${'b'.repeat(64)}\nindex.html\t${'a'.repeat(64)}\n`).digest('hex'));
-  assert.equal(uploadKey(id, [...files].reverse()), key);
-  assert.notEqual(uploadKey('2026-12-06-other', files), key);
-  assert.notEqual(uploadKey(id, [{ ...files[0], path: 'main.html' }, files[1]]), key);
-  assert.notEqual(uploadKey(id, [{ ...files[0], sha256: 'c'.repeat(64) }, files[1]]), key);
+  const key = uploadKey(slug, files);
+  assert.equal(key, createHash('sha256').update(`${slug}\nassets/x.svg\t${'b'.repeat(64)}\nindex.html\t${'a'.repeat(64)}\n`).digest('hex'));
+  assert.equal(uploadKey(slug, [...files].reverse()), key);
+  assert.notEqual(uploadKey('other', files), key);
+  assert.notEqual(uploadKey(slug, [{ ...files[0], path: 'main.html' }, files[1]]), key);
+  assert.notEqual(uploadKey(slug, [{ ...files[0], sha256: 'c'.repeat(64) }, files[1]]), key);
 });
 
 async function fakeRoost(t, answer) {
@@ -249,7 +249,7 @@ test('publish: a begin that meets 5xx is retried with the same upload key', asyn
   assert.equal(sent.length, 2);
   assert.deepEqual(sent.map((b) => b.upload), [sent[0].upload, sent[0].upload]);
   assert.match(String(sent[0].upload), /^[0-9a-f]{64}$/);
-  assert.equal(sent[0].upload, uploadKey(sent[0].id, sent[0].files));
+  assert.equal(sent[0].upload, uploadKey(sent[0].slug, sent[0].files));
 });
 
 const alpha = [200, { projects: [{ id: 'alpha', title: 'Alpha', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }];

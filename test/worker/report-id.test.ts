@@ -17,17 +17,16 @@ async function api(path: string, method = 'GET', body?: unknown, headers: Record
 const manifest = async () => (await (await R2.get('p/op/manifest.json'))!.json()) as Manifest;
 const leak = { unattended: true, findings: [{ file: 'index.html', line: 1, kind: 'aws-access-key', masked: '••••MPLE' }] };
 
-/** What a publish names its report by: `{ slug }` as the CLI sends it, or `{ id }` as CLIs before opaque ids did. */
-type Ref = { slug: string } | { id: string };
+type SlugOrTitleDerivedId = { slug: string } | { id: string };
 
-async function begin(ref: Ref, title: string, extra: Record<string, unknown> = {}, content = '') {
+async function begin(ref: SlugOrTitleDerivedId, title: string, extra: Record<string, unknown> = {}, content = '') {
   const html = page({ project: 'op', title, body: content });
   const files = [{ path: 'index.html', size: new TextEncoder().encode(html).length, sha256: await sha(html) }];
   const begun = await api('/api/publish', 'POST', { project: 'op', ...ref, kind: 'investigation', title, summary: 's', classification: { why: 'test', confirmed: true }, files, ...extra });
   return { html, begun };
 }
 
-async function publish(ref: Ref, title: string, extra: Record<string, unknown> = {}, content = '') {
+async function publish(ref: SlugOrTitleDerivedId, title: string, extra: Record<string, unknown> = {}, content = '') {
   const { html, begun } = await begin(ref, title, extra, content);
   expect(begun.status, JSON.stringify(begun.body)).toBe(201);
   expect((await call(`${begun.body.put_base}index.html`, { jwt: svc, method: 'PUT', body: html })).status).toBe(200);
@@ -52,7 +51,8 @@ beforeAll(async () => {
   const cur = await api('/api/registry');
   await api('/api/registry', 'PUT', { projects: [{ id: 'op', title: 'OP', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }, { 'if-match': cur.etag! });
   const m = await manifest();
-  m.reports.push(titleDerived('2026-10-01-legacy-report', '2026-10-01T00:00:00Z'), titleDerived('2026-11-01-legacy-report', '2026-11-01T00:00:00Z'));
+  const opaque = { ...titleDerived('2026-12-01-k3x9q2m7vb', '2026-12-01T00:00:00Z'), slug_hash: await sha('elsewhere') };
+  m.reports.push(titleDerived('2026-10-01-legacy-report', '2026-10-01T00:00:00Z'), titleDerived('2026-11-01-legacy-report', '2026-11-01T00:00:00Z'), opaque);
   await R2.put('p/op/manifest.json', JSON.stringify(m));
 });
 
@@ -103,5 +103,9 @@ describe('report ids', () => {
     expect((await publish({ slug: 'legacy-report' }, 'Legacy report')).done).toMatchObject({ id: '2026-11-01-legacy-report', version: 2, state: 'live' });
     expect((await publish({ id: `${today}-legacy-report` }, 'Legacy report')).done).toMatchObject({ id: '2026-11-01-legacy-report', version: 3 });
     expect((await manifest()).reports.find((r) => r.id === '2026-10-01-legacy-report')!.versions).toHaveLength(1);
+  });
+
+  it('an opaque id is never read as a slug', async () => {
+    expect((await publish({ slug: 'k3x9q2m7vb' }, 'Collide')).done).toMatchObject({ version: 1, id: expect.not.stringMatching(/^2026-12-01-k3x9q2m7vb$/) });
   });
 });

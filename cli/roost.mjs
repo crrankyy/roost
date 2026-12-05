@@ -334,14 +334,10 @@ export function slugify(s) {
   return String(s).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
 }
-export function localDate(d = new Date()) {
-  const z = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
-}
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
-export function uploadKey(id, files) {
+export function uploadKey(slug, files) {
   const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  return sha256(`${id}\n${sorted.map((f) => `${f.path}\t${f.sha256}\n`).join('')}`);
+  return sha256(`${slug}\n${sorted.map((f) => `${f.path}\t${f.sha256}\n`).join('')}`);
 }
 const typeOf = (p) => CT[p.split('.').pop().toLowerCase()] ?? 'application/octet-stream';
 
@@ -418,14 +414,15 @@ async function cmdPublish({ pos, flags }, cfg, log) {
 
   const slug = typeof flags.slug === 'string' ? slugify(flags.slug) : slugify(title);
   if (!slug) throw new CliError('Could not make a slug; pass --slug', EXIT.invalid);
-  const existing = manifest.reports.filter((r) => r.id.slice(11) === slug).sort((a, b) => b.created.localeCompare(a.created))[0];
-  const id = existing?.id ?? `${localDate()}-${slug}`;
+  const slugHash = sha256(slug);
+  const existing = manifest.reports.find((r) => r.slug_hash === slugHash)
+    ?? manifest.reports.filter((r) => !r.slug_hash && r.id.slice(11) === slug).sort((a, b) => b.created.localeCompare(a.created))[0];
   const findings = scanSecrets(files, cfg);
   if (findings.length) warnings.push(...findings.map((f) => ({ rule: 'secrets', file: f.file, line: f.line, message: `Possible ${f.kind}: ${f.masked}` })));
   for (const w of warnings) log(`warning [${w.rule}] ${w.file}${w.line ? `:${w.line}` : ''} ${w.message}`);
 
   const proposal = {
-    project, project_title: projectRec.title, stream: newStream || stream, new_stream: !!newStream, kind, title, summary, id, republish: !!existing,
+    project, project_title: projectRec.title, stream: newStream || stream, new_stream: !!newStream, kind, title, summary, id: existing?.id ?? null, republish: !!existing,
     resolved_project: resolved.project, streams: manifest.streams.filter((s) => s.status !== 'archived').map(({ id: sid, title: t, description }) => ({ id: sid, title: t, description })),
   };
   if (needs.length && !confirmed && !unattended) {
@@ -437,7 +434,7 @@ async function cmdPublish({ pos, flags }, cfg, log) {
   const why = decisive ? `${resolved.why}; filed in the report` : 'filed in the report';
   const triage = unattended; // SPEC 5.4: every unattended publish lands in triage
   const body = {
-    project, id, kind, title, summary: summary.slice(0, 500), stream, typed: {}, status: flags.status === 'draft' ? 'draft' : 'final',
+    project, slug, kind, title, summary: summary.slice(0, 500), stream, typed: {}, status: flags.status === 'draft' ? 'draft' : 'final',
     tags: typeof flags.tags === 'string' ? flags.tags.split(',').map((t) => slugify(t)).filter(Boolean) : [],
     change_note: typeof flags['change-note'] === 'string' ? flags['change-note'] : existing ? '' : 'First version.',
     supersedes: typeof flags.supersedes === 'string' ? flags.supersedes : null,
@@ -448,9 +445,9 @@ async function cmdPublish({ pos, flags }, cfg, log) {
   };
   const bufs = new Map(files.map((f) => [f.path, readFileSync(f.abs)]));
   body.files = files.map((f) => ({ path: f.path, size: bufs.get(f.path).length, sha256: sha256(bufs.get(f.path)) }));
-  body.upload = uploadKey(id, body.files);
+  body.upload = uploadKey(slug, body.files);
   if (flags['dry-run']) {
-    log(`dry run: would publish ${project}/${id} (${files.length} files) as ${kind}${stream ? ` in ${stream}` : ''}`);
+    log(`dry run: would publish ${existing ? `${project}/${existing.id}` : `a new report to ${project}`} (${files.length} files) as ${kind}${stream ? ` in ${stream}` : ''}`);
     return { code: EXIT.ok, out: { ok: true, dry_run: true, match: resolved.match, proposal, warnings, findings } };
   }
   const begun = (await req('/api/publish', { method: 'POST', body, retry: true })).data;
@@ -465,7 +462,7 @@ async function cmdPublish({ pos, flags }, cfg, log) {
   const url = cfg.url + done.url;
   const notified = await notifyPublish(cfg, { title, project: projectRec.title, kind, url, needsYou: !!done.triage }, log);
   log(`${done.state === 'quarantined' ? 'Quarantined (needs review in /triage)' : 'Published'}: ${url}`);
-  return { code: EXIT.ok, out: { ok: true, url, project, id, version: done.version, state: done.state, triage: done.triage, notified, match: resolved.match, warnings } };
+  return { code: EXIT.ok, out: { ok: true, url, project, id: done.id, version: done.version, state: done.state, triage: done.triage, notified, match: resolved.match, warnings } };
 }
 
 async function cmdProject({ pos, flags }, cfg, log) {

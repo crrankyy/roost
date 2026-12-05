@@ -152,8 +152,8 @@ URLs carry only project and report id, so reclassifying a report never breaks a 
 | `/` | Home page |
 | `/triage` | Triage inbox and review |
 | `/p/<project>/` | Project page |
-| `/p/<project>/r/<date>-<slug>/` | Latest version of a report |
-| `/p/<project>/r/<date>-<slug>/v<N>/` | A specific version |
+| `/p/<project>/r/<id>/` | Latest version of a report |
+| `/p/<project>/r/<id>/v<N>/` | A specific version |
 | `/p/<project>/kind/<kind>/` | Project filtered by kind |
 | `/p/<project>/stream/<stream>/` | Project filtered by stream (aliases redirect) |
 | `/kind/<kind>/` | All projects filtered by kind |
@@ -176,7 +176,7 @@ p/<project>/r/<id>/v<N>/assets/…
 ds/lynx-reports/v1/…
 ```
 
-- Report id = `<YYYY-MM-DD>-<slug>`, slug kebab-case, ≤ 60 characters. The date is the first publish date and never changes.
+- Report id = `<YYYY-MM-DD>-<10 random base32 characters>`, chosen by the Worker at the first publish (UTC date) and never changed, so a URL says nothing of its report's title. A publish names its report by slug (kebab-case, ≤ 60 characters, the title's by default); the manifest keeps only the slug's SHA-256. Reports published before this carry their slug in their id instead and keep it.
 - Publishing to an existing id writes `v<N+1>`; earlier versions are never rewritten.
 - Quarantined versions are written under the same keys but the Worker refuses to serve them until confirmed.
 - A breaking design-system change ships as `ds/lynx-reports/v2/`; `v1` stays forever so old reports render unchanged.

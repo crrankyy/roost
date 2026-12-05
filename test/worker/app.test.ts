@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { browser, call, publishPage, service, setupAccess } from './helpers';
 
-let svc = '', web = '';
+let svc = '', web = '', visible = '', hidden = '';
 const origin = { origin: 'https://roost.test' };
 const j = (jwt: string, path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}) =>
   call(path, { jwt, method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } });
@@ -14,13 +14,13 @@ beforeAll(async () => {
   const cur = await j(svc, '/api/registry');
   await j(svc, '/api/registry', 'PUT', { projects: [{ id: 'pg', title: 'Pages Project', description: 'd', match: { remotes: ['github.com/me/pg'], paths: [], keywords: [] }, status: 'active' }] }, { 'if-match': cur.headers.get('etag')! });
   await j(svc, '/api/stream/pg/perf', 'POST', { op: 'create', title: 'Perf', description: 'Budgets' });
-  await publishPage(svc, 'pg', '2026-10-29-visible', { body: { kind: 'decision', title: 'Visible report', stream: 'perf' } });
-  await publishPage(svc, 'pg', '2026-10-29-hidden', { body: { kind: 'decision', title: 'Hidden report' } });
+  visible = (await publishPage(svc, 'pg', 'visible', { body: { kind: 'decision', title: 'Visible report', stream: 'perf' } })).id;
+  hidden = (await publishPage(svc, 'pg', 'hidden', { body: { kind: 'decision', title: 'Hidden report' } })).id;
 });
 
 describe('the hub app', () => {
   it('every hub URL, old and new, serves the app page', async () => {
-    for (const p of ['/', '/reports', '/pinned', '/archive', '/triage', '/triage/pg%2F2026-10-29-visible', '/p/pg/', '/p/pg/stream/perf/', '/p/pg/kind/decision/', '/kind/decision/']) {
+    for (const p of ['/', '/reports', '/pinned', '/archive', '/triage', `/triage/pg%2F${visible}`, '/p/pg/', '/p/pg/stream/perf/', '/p/pg/kind/decision/', '/kind/decision/']) {
       const r = await call(p, { jwt: web });
       expect(r.status, p).toBe(200);
       expect(r.headers.get('content-type'), p).toContain('text/html');
@@ -44,13 +44,13 @@ describe('the hub app', () => {
     expect((await call('/_app/report-bar.css', { jwt: web })).status).toBe(200);
   });
   it('hub data: projects with streams, reports with their filing, archive and prefs', async () => {
-    await j(web, '/api/archive', 'POST', { ref: 'pg/2026-10-29-hidden' }, origin);
+    await j(web, '/api/archive', 'POST', { ref: `pg/${hidden}` }, origin);
     const hub = await (await call('/api/hub', { jwt: web })).json<any>();
     expect(hub.projects.find((p: any) => p.id === 'pg')).toMatchObject({ name: 'Pages Project', remote: 'github.com/me/pg', streams: [{ id: 'perf', about: 'Budgets' }] });
-    const v = hub.reports.find((r: any) => r.id === 'pg/2026-10-29-visible');
-    expect(v).toMatchObject({ slug: '2026-10-29-visible', kind: 'decision', project: 'pg', stream: 'perf', state: 'published', palette: 'nord', archived: false, versions: [{ n: 1, file: '/p/pg/r/2026-10-29-visible/' }] });
-    expect(hub.reports.find((r: any) => r.id === 'pg/2026-10-29-hidden').archived).toBe(true);
-    expect((await call('/p/pg/r/2026-10-29-hidden/', { jwt: web })).status).toBe(200);
+    const v = hub.reports.find((r: any) => r.id === `pg/${visible}`);
+    expect(v).toMatchObject({ slug: visible, kind: 'decision', project: 'pg', stream: 'perf', state: 'published', palette: 'nord', archived: false, versions: [{ n: 1, file: `/p/pg/r/${visible}/` }] });
+    expect(hub.reports.find((r: any) => r.id === `pg/${hidden}`).archived).toBe(true);
+    expect((await call(`/p/pg/r/${hidden}/`, { jwt: web })).status).toBe(200);
     expect((await call('/api/hub', { jwt: await service() })).status).toBe(403);
   });
   it('prefs take the six palettes; one from the lynx era reads as catppuccin', async () => {
@@ -63,9 +63,9 @@ describe('the hub app', () => {
 });
 
 describe('viewer POSTs', () => {
-  const ref = 'pg/2026-10-29-visible';
+  const ref = () => `pg/${visible}`;
   const pins = () => (env as any).STATE.get('pins', 'json') as Promise<string[] | null>;
-  const pin = (headers: Record<string, string>) => j(web, '/api/pin', 'POST', { ref }, headers);
+  const pin = (headers: Record<string, string>) => j(web, '/api/pin', 'POST', { ref: ref() }, headers);
 
   it.each([
     ['no Origin', {}],
@@ -82,7 +82,7 @@ describe('viewer POSTs', () => {
 
   it('accepts the exact origin', async () => {
     expect((await pin(origin)).status).toBe(200);
-    expect(await pins()).toEqual([ref]);
+    expect(await pins()).toEqual([ref()]);
   });
 });
 
