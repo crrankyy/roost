@@ -241,6 +241,27 @@ describe('publish anyway applies what the triage card shows', () => {
     expect({ kind: e.kind, stream: e.stream, latest: e.latest }).toEqual({ kind: 'audit', stream: 'a-older', latest: 3 });
   });
 
+  const listedItem = async (id: string) => {
+    const t = (await index()).triage.find((x: any) => x.project === 'tri' && x.id === id);
+    return { kind: t.kind, stream: t.stream };
+  };
+
+  it.each([
+    ['newer than the live one', 'newer', ['investigation', 'a'], ['benchmark', 'b'], false, { kind: 'benchmark', stream: 'b-newer' }],
+    ['older than the live one', 'older2', ['benchmark', 'a'], ['audit', 'b'], true, { kind: 'benchmark', stream: 'a-older2' }],
+  ] as const)('a quarantined version %s: the index item shows what the hub card shows', async (_, name, live, held, liveLast, expected) => {
+    const id = `2026-12-06-agree-${name}`;
+    await stream(`a-${name}`, { op: 'create' });
+    await stream(`b-${name}`, { op: 'create' });
+    const filing = ([kind, s]: readonly [string, string]) => ({ kind, stream: `${s}-${name}` });
+    await put(id, filing(live));
+    await put(id, { ...leaky, ...filing(held) });
+    if (liveLast) await put(id, filing(live));
+    const { kind, stream: shown } = await card(id);
+    expect({ kind, stream: shown }).toEqual(expected);
+    expect(await listedItem(id)).toEqual(expected);
+  });
+
   it('a new stream created by someone else before commit still files the report there', async () => {
     const id = '2026-12-05-raced';
     const staged = await put(id, { new_stream: { id: 'raced', title: 'Raced' } }, true);
