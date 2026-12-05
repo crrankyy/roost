@@ -370,7 +370,7 @@ skill/roost-report/
   reference/kinds.md      13 kinds, boundary rules, tie-breaks, typed fields (from SPEC 3.2)
   reference/authoring.md  SPEC 7 rules + lint table, condensed; pointers to the Chart, BarList, ShareBar, Sparkline cards
   reference/charts.md     the Chart contract: form by question, title-as-finding, data-series 1–6 / muted, Show data table
-  bin/roost.mjs           copy of cli/roost.mjs (install.sh copies it; `roost` on PATH points here)
+  bin/roost.mjs           not in git: install.sh copies cli/roost.mjs here in the installed skill; `roost` on PATH points to it
 ```
 
 **SKILL.md outline:**

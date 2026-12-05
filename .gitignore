@@ -15,3 +15,4 @@ web/dist/
 # Font source files: build-fonts.sh reads them locally; never committed.
 skill/roost-report/assets/fonts/*/*.[tT][tT][fF]
 skill/roost-report/assets/fonts/*/*.[oO][tT][fF]
+skill/roost-report/bin/roost.mjs
