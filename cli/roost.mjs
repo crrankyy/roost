@@ -459,7 +459,7 @@ async function cmdPublish({ pos, flags }, cfg, log) {
   });
   let done;
   for (let attempt = 0; ; attempt++) {
-    try { done = (await req(`${begun.put_base}commit`, { method: 'POST', body: {}, retry: true })).data; break; } catch (e) { if (attempt >= 2) throw e; }
+    try { done = (await req(`${begun.put_base}commit`, { method: 'POST', body: {} })).data; break; } catch (e) { if (attempt >= 2) throw e; }
   }
   if (done.index_stale) await req('/api/reindex', { method: 'POST', retry: true }).catch(() => {});
   const url = cfg.url + done.url;
