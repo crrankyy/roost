@@ -199,6 +199,28 @@ describe('publish anyway applies what the triage card shows', () => {
     expect((await entry(id)).stream).toBe('after');
   });
 
+  it('the card shows the quarantined version\'s stream, not the live one\'s', async () => {
+    const id = '2026-12-05-held';
+    await stream('live-held', { op: 'create' });
+    await stream('held-held', { op: 'create' });
+    await put(id, { stream: 'live-held' });
+    await put(id, { ...leaky, kind: 'benchmark', stream: 'held-held' });
+    expect(await card(id)).toEqual({ project: 'tri', kind: 'benchmark', stream: 'held-held', newStream: false });
+  });
+
+  it('a quarantined version older than the live one: the card shows what publish keeps', async () => {
+    const id = '2026-12-05-older';
+    await stream('a-older', { op: 'create' });
+    await stream('b-older', { op: 'create' });
+    await put(id, { stream: 'a-older' });
+    await put(id, { ...leaky, kind: 'benchmark', stream: 'b-older' });
+    await put(id, { kind: 'audit', stream: 'a-older' });
+    expect(await card(id)).toEqual({ project: 'tri', kind: 'audit', stream: 'a-older', newStream: false });
+    await act(`tri/${id}`, { action: 'publish' });
+    const e = await entry(id);
+    expect({ kind: e.kind, stream: e.stream, latest: e.latest }).toEqual({ kind: 'audit', stream: 'a-older', latest: 3 });
+  });
+
   it('a new stream created by someone else before commit still files the report there', async () => {
     const id = '2026-12-05-raced';
     const staged = await put(id, { new_stream: { id: 'raced', title: 'Raced' } }, true);
