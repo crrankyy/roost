@@ -100,6 +100,16 @@ describe('publish', () => {
     expect((await call(`${b.body.put_base}index.html`, { jwt: svc, method: 'PUT', body: abc })).status).toBe(409);
   });
 
+  it('a resent commit for a version already live answers 200 with its state and leaves the manifest alone', async () => {
+    const first = await publish('alpha', '2026-12-06-resent', 'once');
+    expect(first.body).toMatchObject({ version: 1, state: 'live' });
+    const before = await manifest('alpha');
+    const again = await api(`${first.put_base}commit`, 'POST', {});
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ id: first.body.id, version: 1, state: 'live', url: first.body.url });
+    expect(await manifest('alpha')).toEqual(before);
+  });
+
   const keyed = async (id: string, upload?: unknown) => {
     const html = page({ project: 'alpha', title: 't' });
     const body = { project: 'alpha', id, kind: 'investigation', title: 't', files: [{ path: 'index.html', size: html.length, sha256: await sha(html) }], ...(upload === undefined ? {} : { upload }) };
