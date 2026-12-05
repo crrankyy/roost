@@ -91,7 +91,7 @@ describe('triage', () => {
 describe('a quarantined version never describes the live report', () => {
   const version = (id: string, title: string, lead: string, body: Record<string, unknown> = {}, stage = false) =>
     publishPage(svc, 'tri', id, {
-      stage, body: { kind: 'benchmark', title, ...body },
+      stage, body: { kind: 'benchmark', title, summary: lead, ...body },
       html: page({ kind: 'benchmark', project: 'tri', title, body: 'AKIAIOSFODNN7EXAMPLE' }).replace(/<p class="lead">[\s\S]*?<\/p>/, `<p class="lead">${lead}</p>`),
     });
   const leaky = { unattended: true, findings: [{ file: 'index.html', line: 1, kind: 'aws-access-key', masked: '••••MPLE' }], classification: { why: 'leaky run' } };
