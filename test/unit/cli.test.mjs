@@ -175,7 +175,7 @@ test('upload key: the same id and files give the same key in any order; any chan
   assert.notEqual(uploadKey(id, [{ ...files[0], sha256: 'c'.repeat(64) }, files[1]]), key);
 });
 
-async function fakeRoost(t, answer) {
+async function fakeRoost(t, answer, extraEnv = {}) {
   const seen = [];
   const server = createServer(async (req, res) => {
     let body = '';
@@ -184,14 +184,14 @@ async function fakeRoost(t, answer) {
     seen.push(hit);
     const answered = answer(hit, seen);
     if (answered === 'drop') return req.socket.destroy();
-    const [status, data] = answered;
-    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+    const [status, data, headers = {}] = answered;
+    res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(data));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => new Promise((r) => server.close(r)));
   const home = mkdtempSync(join(tmpdir(), 'roost-home-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const env = { PATH: process.env.PATH, HOME: home, ROOST_URL: `http://127.0.0.1:${server.address().port}` };
+  const env = { PATH: process.env.PATH, HOME: home, ROOST_URL: `http://127.0.0.1:${server.address().port}`, ...extraEnv };
   const roost = (...args) => new Promise((resolve) => {
     execFile(process.execPath, ['cli/roost.mjs', ...args, '--json'], { env }, (err, stdout) => resolve({ code: err ? err.code : 0, out: JSON.parse(stdout) }));
   });
@@ -296,4 +296,27 @@ test('requests: a registry change that meets 5xx is sent once and fails', async 
   const r = await roost('project', 'add', 'beta');
   assert.equal(r.code, EXIT.failure);
   assert.equal(seen.filter((h) => h.method === 'PUT').length, 1);
+});
+
+const doctorEnv = { CF_ACCESS_CLIENT_ID: 'id', CF_ACCESS_CLIENT_SECRET: 'secret', ROOST_NTFY_TOPIC: 'a-topic-for-tests' };
+const doctorAnswers = (registryHeaders) => ({ method, url }) => {
+  if (url === '/api/whoami') return [200, { identity: 'service', common_name: 'tests' }];
+  if (url === '/_ds/lynx-reports/v1/tokens.css') return [200, {}];
+  if (url === '/api/registry' && method === 'GET') return [200, { projects: [] }, registryHeaders];
+  return [404, {}];
+};
+
+test('doctor: checks the registry by reading it and never writes it', async (t) => {
+  const { seen, roost } = await fakeRoost(t, doctorAnswers({ etag: '"abc"' }), doctorEnv);
+  const r = await roost('doctor');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.deepEqual(r.out.checks.filter((c) => c.name.startsWith('registry')).map((c) => [c.name, c.ok]), [['registry readable', true]]);
+  assert.deepEqual(seen.filter((h) => h.url === '/api/registry').map((h) => h.method), ['GET']);
+});
+
+test('doctor: a registry GET without an etag fails the check', async (t) => {
+  const { roost } = await fakeRoost(t, doctorAnswers({}), doctorEnv);
+  const r = await roost('doctor');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(r.out.checks.find((c) => c.name === 'registry readable').ok, false);
 });
