@@ -7,7 +7,8 @@ import { page } from '../fixtures/filing.mjs';
 
 const R2 = (env as any).REPORTS as R2Bucket;
 let svc = '', web = '';
-const today = new Date().toISOString().slice(0, 10);
+const utcDate = () => new Date().toISOString().slice(0, 10);
+const today = utcDate();
 
 async function api(path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}) {
   const res = await call(path, { jwt: svc, method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } });
@@ -17,7 +18,7 @@ async function api(path: string, method = 'GET', body?: unknown, headers: Record
 const manifest = async () => (await (await R2.get('p/op/manifest.json'))!.json()) as Manifest;
 const leak = { unattended: true, findings: [{ file: 'index.html', line: 1, kind: 'aws-access-key', masked: '••••MPLE' }] };
 
-type SlugOrTitleDerivedId = { slug: string } | { id: string };
+type SlugOrTitleDerivedId = { slug: string } | { id: string } | { slug: string; id: string };
 
 async function begin(ref: SlugOrTitleDerivedId, title: string, extra: Record<string, unknown> = {}, content = '') {
   const html = page({ project: 'op', title, body: content });
@@ -75,10 +76,27 @@ describe('report ids', () => {
     expect(JSON.stringify(await manifest())).not.toContain('slug' in ref ? ref.slug : ref.id.slice(11));
   });
 
+  it('a new report\'s id is the UTC date and ten random base32 characters', async () => {
+    const before = utcDate();
+    const { begun } = await publish({ slug: 'shaped' }, 'Shaped');
+    const after = utcDate();
+    expect(begun.id).toMatch(new RegExp(`^(${before}|${after})-[a-z2-7]{10}$`));
+  });
+
+  it('a slug wins over an id sent with it, and a slug of 60 characters is the longest taken', async () => {
+    const one = await publish({ slug: 'both-a', id: `${today}-both-b` }, 'Both');
+    expect((await publish({ slug: 'both-a' }, 'Both')).done).toMatchObject({ id: one.done.id, version: 2 });
+    const longest = 'x'.repeat(60);
+    expect((await begin({ slug: longest }, 'Long')).begun.status).toBe(201);
+    expect((await begin({ slug: `${longest}x` }, 'Long')).begun.status).toBe(400);
+    expect((await begin({ id: `${today}-${longest}x` }, 'Long')).begun.status).toBe(400);
+  });
+
   it('a second publish with the same slug lands on the same report as v2', async () => {
     const one = await publish({ slug: 'twice' }, 'Twice', {}, 'CONTENT-ONE');
     const two = await publish({ slug: 'twice' }, 'Twice', {}, 'CONTENT-TWO');
     expect(two.done).toMatchObject({ id: one.done.id, version: 2, state: 'live' });
+    expect((await manifest()).reports.find((r) => r.id === one.done.id)!.slug_hash).toBe(await sha('twice'));
     expect((await manifest()).reports.filter((r) => r.title === 'Twice').map((r) => [r.id, r.latest])).toEqual([[one.done.id, 2]]);
     expect(await (await call(`/p/op/r/${one.done.id}/`, { jwt: web })).text()).toContain('CONTENT-TWO');
   });
