@@ -291,6 +291,36 @@ test('publish: a commit that keeps meeting 5xx is sent three times, by its own l
   assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 3);
 });
 
+const publishUntilCommit = (commit) => ({ method, url, body }) => {
+  if (url === '/api/registry') return [200, { projects: [{ id: 'alpha', title: 'Alpha', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }];
+  if (url === '/api/manifest/alpha') return [200, { project: 'alpha', streams: [], reports: [] }];
+  if (url === '/api/publish') {
+    const b = JSON.parse(body);
+    return [201, { upload: b.upload, id: b.id, version: 1, put_base: `/api/publish/alpha/${b.id}/1/${b.upload}/` }];
+  }
+  if (method === 'PUT') return [200, { ok: true }];
+  if (url.endsWith('/commit')) return commit();
+  return [404, {}];
+};
+
+test('publish: a commit the server rejects with a 4xx is sent once and fails', async (t) => {
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => [422, { error: { code: 'missing_files', message: 'Not uploaded: index.html' } }]));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(r.out.error.code, 'missing_files');
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 1);
+});
+
+test('publish: a commit that meets manifest contention (409 cas_exhausted) is retried and succeeds', async (t) => {
+  let commits = 0;
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => (++commits === 1
+    ? [409, { error: { code: 'cas_exhausted', message: 'Too many concurrent writes' } }]
+    : [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false }])));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 2);
+});
+
 test('requests: a registry change that meets 5xx is sent once and fails', async (t) => {
   const { seen, roost } = await fakeRoost(t, ({ method }) => (method === 'PUT' ? [503, {}] : [200, { projects: [] }]));
   const r = await roost('project', 'add', 'beta');
