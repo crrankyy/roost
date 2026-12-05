@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Manifest } from '../../src/model';
-import { browser, call, publishPage, service, setupAccess } from './helpers';
+import { browser, call, indexKeys, publishPage, service, setupAccess } from './helpers';
 
 let svc = '', web = '';
 const R2 = (env as any).REPORTS as R2Bucket;
@@ -27,6 +27,8 @@ beforeAll(async () => {
   await R2.put('p/ch/manifest.json', JSON.stringify(m));
   for (const n of [1, 2]) await R2.put(`p/ch/r/2026-10-29-chrome/v${n}/index.html`, lynx(n), { httpMetadata: { contentType: 'text/html; charset=utf-8' } });
 });
+
+afterAll(async () => expect(await indexKeys()).toEqual([]));
 
 describe('legacy chrome (versions from before report-builder) is unchanged', () => {
   it('latest: pill with versions, no banner, theme on <html>, DS styles in head', async () => {

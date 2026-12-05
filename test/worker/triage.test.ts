@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { browser, call, publishPage, service, setupAccess } from './helpers';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { browser, call, indexKeys, publishPage, service, setupAccess } from './helpers';
 // @ts-expect-error: a plain .mjs fixture, shared with the CLI tests
 import { page } from '../fixtures/filing.mjs';
 
@@ -25,6 +25,8 @@ beforeAll(async () => {
   await j(svc, '/api/registry', 'PUT', { projects: [p('tri'), p('dest')] }, { 'if-match': cur.headers.get('etag')! });
   await j(svc, '/api/stream/dest/landing', 'POST', { op: 'create' });
 });
+
+afterAll(async () => expect(await indexKeys()).toEqual([]));
 
 describe('triage', () => {
   it('confirm clears the item; undo brings it back', async () => {

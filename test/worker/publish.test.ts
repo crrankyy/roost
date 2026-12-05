@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Manifest } from '../../src/model';
-import { browser, call, publishPage, service, setupAccess } from './helpers';
+import { browser, call, indexKeys, publishPage, service, setupAccess } from './helpers';
 // @ts-expect-error: a plain .mjs fixture, shared with the CLI tests
 import { expected, page } from '../fixtures/filing.mjs';
 
@@ -35,6 +35,25 @@ beforeAll(async () => {
   await setupAccess();
   svc = await service();
   await addProjects('alpha', 'beta');
+});
+
+afterAll(async () => expect(await indexKeys()).toEqual([]));
+
+describe('removed surfaces', () => {
+  it('the commit answer carries no index_stale, and /api/reindex and /api/refile answer 404', async () => {
+    const one = await publish('alpha', '2026-10-29-gone', 'gone');
+    expect(one.status).toBe(200);
+    expect(one.body).not.toHaveProperty('index_stale');
+    const before = await manifest('alpha');
+    const web = await browser();
+    for (const jwt of [svc, web]) {
+      const headers = { 'content-type': 'application/json', origin: 'https://roost.test' };
+      expect((await call('/api/reindex', { jwt, method: 'POST', headers })).status).toBe(404);
+      const refile = await call('/api/refile/alpha/2026-10-29-gone', { jwt, method: 'POST', headers, body: JSON.stringify({ kind: 'audit' }) });
+      expect(refile.status).toBe(404);
+    }
+    expect(await manifest('alpha')).toEqual(before);
+  });
 });
 
 describe('publish', () => {

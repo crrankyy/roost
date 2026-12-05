@@ -80,3 +80,5 @@ export async function publishPage(jwt: string, project: string, id: string, o: {
   const c = await api(`${begun.put_base}commit`, 'POST', {});
   return { status: c.status, body: (await c.json()) as any, put_base: begun.put_base as string };
 }
+
+export const indexKeys = async () => (await ((env as any).REPORTS as R2Bucket).list({ prefix: 'index/' })).objects.map((o) => o.key);
