@@ -192,13 +192,14 @@ function versionFields(entry: ReportEntry, meta: PublishMeta) {
 
 function applyMetaIfNewest(m: Manifest, entry: ReportEntry, meta: PublishMeta, n: number, now: string) {
   if (n < (entry.latest ?? 0)) return;
-  if (meta.new_stream && !findStream(m, meta.new_stream.id)) {
-    m.streams.push({ ...meta.new_stream, status: 'active', aliases: [], started: now, last_report: null });
+  if (meta.new_stream) {
+    if (!findStream(m, meta.new_stream.id)) m.streams.push({ ...meta.new_stream, status: 'active', aliases: [], started: now, last_report: null });
     meta.stream = meta.new_stream.id;
   }
+  const stream = meta.stream ? findStream(m, meta.stream) : undefined;
+  meta.stream = stream?.id ?? null;
   Object.assign(entry, versionFields(entry, meta));
   entry.latest = n;
-  const stream = meta.stream ? m.streams.find((s) => s.id === meta.stream) : undefined;
   if (stream) stream.last_report = now;
   const target = meta.supersedes ? m.reports.find((r) => r.id === meta.supersedes) : undefined;
   if (target && target.id !== entry.id) { target.status = 'superseded'; target.superseded_by = entry.id; }
@@ -317,20 +318,20 @@ export function triageItem(m: Manifest, e: ReportEntry, projectTitle: string): T
   if (!q && !e.classification.triage) return null;
   const v = q ?? liveVersion(e);
   if (!v) return null;
-  const { why, proposed_stream } = triageReason(e, q);
+  const { why, proposed_stream, kind, stream } = triageCard(m, e, q);
   return {
-    project: m.project, project_title: projectTitle, id: e.id, title: e.title, summary: e.summary, kind: e.kind,
-    stream: e.stream, published: v.published ?? '', version: v.n, quarantined: !!q, findings: q?.findings ?? [],
+    project: m.project, project_title: projectTitle, id: e.id, title: e.title, summary: e.summary, kind,
+    stream, published: v.published ?? '', version: v.n, quarantined: !!q, findings: q?.findings ?? [],
     why, unattended: v.source.unattended, versions: e.versions.length,
     ...(proposed_stream ? { proposed_stream } : {}),
   };
 }
 
-/** Why a report is in triage and the stream it proposes: the quarantined version's own, else the report's. */
-export function triageReason(e: ReportEntry, q: VersionEntry | undefined) {
+export function triageCard(m: Manifest, e: ReportEntry, q: VersionEntry | undefined) {
   const meta = q?.pending_meta;
-  if (meta) return { why: meta.classification.why, proposed_stream: meta.proposed_stream };
-  return { why: e.classification.why, proposed_stream: e.classification.proposed_stream };
+  if (!meta) return { why: e.classification.why, proposed_stream: e.classification.proposed_stream, kind: e.kind, stream: e.stream };
+  const stream = meta.stream ? findStream(m, meta.stream)?.id ?? null : null;
+  return { why: meta.classification.why, proposed_stream: meta.proposed_stream, kind: meta.kind, stream };
 }
 
 /** Everything one project contributes to the index, derived from its manifest alone. */
@@ -401,7 +402,8 @@ export function triage(cur: Manifest | null, id: string, a: TriageAction, now: s
       for (const v of q) {
         v.state = 'live';
         v.allow_secrets = true;
-        applyMetaIfNewest(m, e, v.pending_meta!, v.n, now);
+        if (v.pending_meta) applyMetaIfNewest(m, e, v.pending_meta, v.n, now);
+        else e.latest = Math.max(e.latest ?? 0, v.n);
         delete v.pending_meta;
       }
       Object.assign(e.classification, { triage: false, confirmed: true, by: 'user' });
@@ -429,6 +431,13 @@ export function triage(cur: Manifest | null, id: string, a: TriageAction, now: s
         if (!s.last_report || pub > s.last_report) s.last_report = pub;
       }
       delete c.proposed_stream;
+      for (const meta of q.map((v) => v.pending_meta)) {
+        if (!meta) continue;
+        if (a.kind) meta.kind = a.kind;
+        if (a.new_stream || a.stream !== undefined) meta.stream = e.stream;
+        delete meta.new_stream;
+        delete meta.proposed_stream;
+      }
       Object.assign(c, { triage: q.length > 0, confirmed: !q.length, by: 'user' });
       break;
     }

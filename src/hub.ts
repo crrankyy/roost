@@ -1,7 +1,7 @@
 // What the hub app (web/) reads: GET /api/hub, in roost-web's HubData shape (web/ui/src/types.ts), and the
 // sandboxed triage preview of a version that is not served.
 
-import { KINDS, PALETTES, filesProject, manifestKey, streamHidden, triageReason, versionKey, type Manifest, type ReportEntry } from './model';
+import { KINDS, PALETTES, filesProject, manifestKey, streamHidden, triageCard, versionKey, type Manifest, type ReportEntry } from './model';
 import { everything, isNew, viewer, type ViewEnv } from './pages/data';
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' } });
@@ -50,10 +50,10 @@ export async function hub(env: ViewEnv, ctx: ExecutionContext) {
       if (r.state !== 'triage' && r.state !== 'quarantined') continue;
       const q = [...e.versions].reverse().find((x) => x.state === "quarantined");
       const ver = q ?? e.versions.find((x) => x.n === e.latest)!;
-      const { why, proposed_stream } = triageReason(e, q);
+      const { why, proposed_stream, kind, stream } = triageCard(m, e, q);
       triage.push({
         id: r.id, reportId: r.id, run: ver.source.session ?? '', at: ver.published ?? e.created, matchedBy: why,
-        proposed: { project: m.project, stream: proposed_stream?.id ?? e.stream, kind: r.kind },
+        proposed: { project: m.project, stream: proposed_stream?.id ?? stream, kind: q?.pending_meta ? kind : r.kind },
         ...(proposed_stream ? { newStream: true } : {}),
         why, secrets: ver.findings,
       });
