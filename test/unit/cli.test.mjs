@@ -311,6 +311,41 @@ test('publish: a commit the server rejects with a 4xx is sent once and fails', a
   assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 1);
 });
 
+test('publish: a commit answer that says index_stale does not make the CLI call /api/reindex', async (t) => {
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false, index_stale: true }]));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.deepEqual(seen.filter((h) => h.url === '/api/reindex'), []);
+});
+
+test('publish: a commit the server rejects with a 400 is sent once and fails', async (t) => {
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => [400, { error: { code: 'invalid', message: 'Bad commit' } }]));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(r.out.error.code, 'invalid');
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 1);
+});
+
+for (const [status, code] of [[409, 'not_pending'], [422, 'cas_exhausted']]) {
+  test(`publish: a commit answered ${status} ${code} is sent once and fails`, async (t) => {
+    const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => [status, { error: { code, message: code } }]));
+    const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+    assert.equal(r.code, EXIT.failure);
+    assert.equal(r.out.error.code, code);
+    assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 1);
+  });
+}
+
+test('publish: a commit the Worker answers with 500 internal is retried and succeeds', async (t) => {
+  let commits = 0;
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => (++commits === 1
+    ? [500, { error: { code: 'internal', message: 'internal' } }]
+    : [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false }])));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 2);
+});
+
 test('publish: a commit that meets manifest contention (409 cas_exhausted) is retried and succeeds', async (t) => {
   let commits = 0;
   const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => (++commits === 1
