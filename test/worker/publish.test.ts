@@ -125,6 +125,18 @@ describe('publish', () => {
     expect(again.body.version).toBe(2);
   });
 
+  it('the same upload key after its version was quarantined, or rejected, makes a new version', async () => {
+    const leak = { unattended: true, findings: [{ file: 'index.html', line: 1, kind: 'k', masked: 'm' }] };
+    const web = await browser();
+    for (const [id, reject] of [['2026-12-06-requar', false], ['2026-12-06-rerej', true]] as const) {
+      const upload = (reject ? 'c' : 'd').repeat(64);
+      expect((await publishPage(svc, 'alpha', id, { content: 'A', body: { ...leak, upload } })).body.state).toBe('quarantined');
+      if (reject) expect((await call(`/api/triage/alpha/${id}`, { jwt: web, method: 'POST', body: JSON.stringify({ action: 'reject' }), headers: { 'content-type': 'application/json', origin: 'https://roost.test' } })).status).toBe(200);
+      const again = await publishPage(svc, 'alpha', id, { content: 'A', body: { upload, allow_secrets: true, findings: leak.findings } });
+      expect(again.body, id).toMatchObject({ version: 2, state: 'live' });
+    }
+  });
+
   it('a pending version older than the live one is not reused: the republish becomes the newest', async () => {
     const id = '2026-12-06-stale';
     await publishPage(svc, 'alpha', id, { content: 'CONTENT-A', body: { upload: 'e'.repeat(64) }, stage: true });
