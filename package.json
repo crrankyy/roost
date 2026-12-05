@@ -7,6 +7,7 @@
     "deploy": "npm run build:web && wrangler deploy",
     "test": "vitest run && node --test test/unit/*.test.mjs",
     "typecheck": "tsc --noEmit && npm --prefix web run typecheck",
+    "mutate": "python3 scripts/mutate.py",
     "gen": "node scripts/gen-lynx.mjs",
     "seed:local": "node test/visual/seed.mjs",
     "shots": "node test/visual/shoot.mjs",

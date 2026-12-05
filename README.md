@@ -110,6 +110,7 @@ npm run dev         # run the Worker locally (npm run build:web first: it serves
 npm --prefix web run dev   # the hub app with hot reload, against the local Worker
 npm test            # Worker tests and CLI tests
 npm run typecheck
+npm run mutate      # break the code in a copy and check a test fails (about 13 minutes; see docs/MUTATION.md)
 ```
 
 After changing `cli/roost.mjs`, run `node scripts/build-skill.mjs` to copy it into the skill, then `sh scripts/install.sh` to install it.
@@ -118,6 +119,7 @@ After changing `cli/roost.mjs`, run `node scripts/build-skill.mjs` to copy it in
 
 - [`docs/SPEC.md`](docs/SPEC.md): what Roost does and why, in full.
 - [`docs/PLAN.md`](docs/PLAN.md): how it's built, including the API and the setup steps.
+- [`docs/MUTATION.md`](docs/MUTATION.md): `npm run mutate`, the mutation sweep: what it checks, its exit codes, and how to add a mutant.
 - [`skill/roost-report/SKILL.md`](skill/roost-report/SKILL.md): how Claude writes and files a report.
 - [`web/`](web/): the hub app (roost-web): its screens, the report bar, and the Roost design system in `web/ui/`.
 - [`docs/design-system/`](docs/design-system/): the lynx-reports design system, still served for reports published before 2026-11.
