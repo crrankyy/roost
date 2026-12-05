@@ -120,8 +120,8 @@ export function begin(cur: Manifest | null, project: string, input: BeginInput, 
   let entry = m.reports.find((r) => r.id === input.id);
   if (!entry) {
     entry = {
-      id: input.id, title: meta.title, summary: meta.summary, kind: meta.kind, stream: meta.stream, tags: meta.tags,
-      status: meta.status, typed: meta.typed, archived: null, supersedes: null, superseded_by: null, created: now, latest: null,
+      id: input.id, title: input.id, summary: '', kind: meta.kind, stream: meta.stream, tags: [],
+      status: meta.status, typed: {}, archived: null, supersedes: null, superseded_by: null, created: now, latest: null,
       classification: { by: 'claude', confirmed: false, triage: false, why: '' }, versions: [],
     };
     m.reports.push(entry);
