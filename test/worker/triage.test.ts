@@ -262,6 +262,19 @@ describe('publish anyway applies what the triage card shows', () => {
     expect(await listedItem(id)).toEqual(expected);
   });
 
+  it('a kind outside the eight shows as an investigation on the card and in the index, while a version is quarantined', async () => {
+    const id = '2026-12-06-oldkind';
+    await put(id, {});
+    await put(id, { ...leaky, kind: 'benchmark' });
+    await put(id, {});
+    const m = await manifest('tri');
+    m.reports.find((r: any) => r.id === id).kind = 'explainer';
+    await R2.put('p/tri/manifest.json', JSON.stringify(m));
+    await stream('oldkind', { op: 'create' });
+    expect((await card(id)).kind).toBe('investigation');
+    expect(await listedItem(id)).toMatchObject({ kind: 'investigation' });
+  });
+
   it('a new stream created by someone else before commit still files the report there', async () => {
     const id = '2026-12-05-raced';
     const staged = await put(id, { new_stream: { id: 'raced', title: 'Raced' } }, true);
