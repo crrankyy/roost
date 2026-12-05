@@ -60,6 +60,12 @@ export async function updateIndex(env: ApiEnv, project: string): Promise<boolean
 
 // ---------- publish ----------
 
+const uploadKey = (v: unknown): string => {
+  if (v === undefined) return crypto.randomUUID();
+  if (typeof v !== 'string' || !SHA_RE.test(v)) throw new ApiError(400, 'bad_field', 'upload must be 64 lowercase hex characters', 'upload');
+  return v;
+};
+
 function parseBegin(b: any): BeginInput & { project: string } {
   const project = str(b.project, 'project', 64);
   if (!ID_RE.test(project)) throw new ApiError(422, 'bad_id', 'project must be kebab-case', 'project');
@@ -105,7 +111,7 @@ function parseBegin(b: any): BeginInput & { project: string } {
     supersedes: b.supersedes ? str(b.supersedes, 'supersedes', 71) : null,
     classification: { why: str(c.why, 'classification.why', 500, true), triage: bool(c.triage) || unattended, confirmed: bool(c.confirmed) && !unattended },
     ...(proposed_stream ? { proposed_stream } : {}), ...(new_stream ? { new_stream } : {}),
-    upload: crypto.randomUUID(), files: files.map((f: any) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
+    upload: uploadKey(b.upload), files: files.map((f: any) => ({ path: f.path, size: f.size, sha256: f.sha256 })),
     findings, allow_secrets: allow,
     source: {
       unattended,

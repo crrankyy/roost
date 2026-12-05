@@ -127,8 +127,12 @@ export function begin(cur: Manifest | null, project: string, input: BeginInput, 
     m.reports.push(entry);
   }
   if (entry.moved_to) throw new ApiError(409, 'moved', `This report moved to ${entry.moved_to}; publish there`, 'project');
-  const again = entry.versions.find((v) => v.upload === input.upload);
-  if (again) return { doc: m, result: { n: again.n } };
+  const again = entry.versions.find((v) => v.upload === input.upload && v.state === 'pending');
+  if (again) {
+    Object.assign(again, { change_note: input.change_note, findings: input.findings, allow_secrets: input.allow_secrets, source: input.source, pending_meta: meta });
+    m.updated = now;
+    return { doc: m, result: { n: again.n } };
+  }
   const n = Math.max(0, ...entry.versions.map((v) => v.n)) + 1;
   entry.versions.push({
     n, state: 'pending', upload: input.upload, files: input.files, published: null, change_note: input.change_note,
