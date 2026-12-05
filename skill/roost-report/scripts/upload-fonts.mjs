@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Uploads fonts-dist/ (built by build-fonts.sh) to Roost's /_fonts/v1/ through the service API.
 // Idempotent: the Worker creates absent files, answers "same" for identical ones and refuses changed ones (ship v2).
-import { readFileSync, readdirSync } from 'node:fs';
-import { loadConfig } from '../bin/roost.mjs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+
+const installed = new URL('../bin/roost.mjs', import.meta.url);
+const { loadConfig } = await import(existsSync(installed) ? installed : new URL('../../../cli/roost.mjs', import.meta.url));
 
 const DIR = new URL('../fonts-dist/', import.meta.url).pathname;
 const TYPES = { css: 'text/css; charset=utf-8', woff2: 'font/woff2' };

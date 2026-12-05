@@ -80,7 +80,7 @@ The installer finishes by running `roost doctor`, which checks your setup end to
 
 ```sh
 node scripts/upload-ds.mjs   # uploads the lynx-reports design system that reports from before 2026-11 use
-mkdir -p skill/roost-report/bin && cp cli/roost.mjs skill/roost-report/bin/ && sh skill/roost-report/scripts/build-fonts.sh && node skill/roost-report/scripts/upload-fonts.mjs   # the report fonts (needs the licensed MonoLisa files)
+sh skill/roost-report/scripts/build-fonts.sh && node skill/roost-report/scripts/upload-fonts.mjs   # the report fonts (needs the licensed MonoLisa files)
 roost project add --id my-app --title "My App" --remote github.com/me/my-app
 ```
 
