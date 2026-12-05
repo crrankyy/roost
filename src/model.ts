@@ -127,7 +127,7 @@ export function begin(cur: Manifest | null, project: string, input: BeginInput, 
     m.reports.push(entry);
   }
   if (entry.moved_to) throw new ApiError(409, 'moved', `This report moved to ${entry.moved_to}; publish there`, 'project');
-  const again = entry.versions.find((v) => v.upload === input.upload && v.state === 'pending');
+  const again = entry.versions.find((v) => v.upload === input.upload && v.state === 'pending' && v.n > (entry.latest ?? 0));
   if (again) {
     Object.assign(again, { change_note: input.change_note, findings: input.findings, allow_secrets: input.allow_secrets, source: input.source, pending_meta: meta });
     m.updated = now;
