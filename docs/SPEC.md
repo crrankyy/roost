@@ -167,7 +167,6 @@ Query parameters on any index: `?archived=1` includes archived items; `?from=YYY
 
 ```
 registry/projects.json
-config/settings.json                      # kind config, design-system version (the ntfy topic is only in the Worker secret)
 index/recent.json
 p/<project>/manifest.json
 p/<project>/r/<id>/v<N>/index.html

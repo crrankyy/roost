@@ -52,7 +52,6 @@ roost/
   scripts/
     gen-lynx.mjs         runs bundle.js in node:vm → writes src/generated/lynx.ts
     upload-ds.mjs        uploads docs/design-system/ to ds/lynx-reports/v1/ via the service API (create-if-absent)
-    seed.mjs             seeds registry/projects.json and config/settings.json (create-if-absent)
     install.sh           installs the skill + `roost` on a machine
   test/
     unit/*.test.mjs      node:test, for the CLI (lint, secrets, resolve, flags)
@@ -165,7 +164,7 @@ Everything sits behind Access, so nothing is `public`.
 
 ### 3.1 R2 keys
 
-Same as SPEC 4: `registry/projects.json`, `config/settings.json`, `index/recent.json`, `p/<project>/manifest.json`, `p/<project>/r/<id>/v<N>/{index.html,report.json,assets/…}`, and `ds/lynx-reports/v1/…`. No other prefixes.
+Same as SPEC 4: `registry/projects.json`, `index/recent.json`, `p/<project>/manifest.json`, `p/<project>/r/<id>/v<N>/{index.html,report.json,assets/…}`, and `ds/lynx-reports/v1/…`. No other prefixes.
 
 ### 3.2 Schemas
 
@@ -416,7 +415,7 @@ skill/roost-report/
 8. **[you]** Zero Trust → Access → Service credentials → **Create service token** "roost-publisher", duration non-expiring (or 1 year). Copy the Client ID and Secret (the secret is shown once). Then Access → Applications → roost → Policies → **add a policy, action Service Auth, include: Service Token = roost-publisher**. This is a separate policy, so the lynx policy stays untouched. Service tokens and the policy action can't be created with wrangler.
 9. **[you]** On each machine: `mkdir -p ~/.config/roost && chmod 700 ~/.config/roost`, then create `~/.config/roost/env` (mode 600) containing `ROOST_URL=https://roost.crrankyy.workers.dev`, `CF_ACCESS_CLIENT_ID=…` and `CF_ACCESS_CLIENT_SECRET=…`. I never see or store the secret. Give me only the **Client ID**, which goes in `SERVICE_TOKEN_ID`.
 10. **[me]** `node scripts/upload-ds.mjs`. It PUTs every file under `docs/design-system/` (except `.DS_Store`) to `/api/ds/lynx-reports/v1/…`. It is create-if-absent, re-runnable, and never deletes.
-11. **[me + you]** `node scripts/seed.mjs` writes `config/settings.json` and an empty registry if they are absent. Then `roost project add` for your real projects: you tell me the list, or I propose entries from `~/` git remotes for you to confirm.
+11. **[me + you]** `roost project add` for your real projects: you tell me the list, or I propose entries from `~/` git remotes for you to confirm.
 
 **Phase 4:**
 
@@ -462,7 +461,7 @@ Each phase is a branch `phase-N-<name>`, as a commit series, and ends with a "ho
 | # | Work items | Done when | You check on your phone |
 |---|---|---|---|
 | 1 Serve | git init; scaffold; `auth.ts`; R2 serving of versions + `/_ds/`; a minimal manifest read for "latest"; Not-available page; deploy + Access (steps 1–7); Worker tests for 403 and serving | all tests green; unauthenticated `curl` of `/`, `/_ds/…/tokens.css` and `/api/whoami` → 403 | log in through Access, open `/p/demo/r/2026-10-29-memory-research/` and `/v1/`; the report renders with DS styles |
-| 2 Publish | `store.ts` CAS; `model.ts`; begin/put/commit; registry, stream, raw, ds, reindex, whoami; `upload-ds.mjs`, `seed.mjs`; CLI publish/project/stream/export/doctor with lint + secrets; quarantine state; unit + concurrency tests; SPEC 5.1/5.2 update | `roost doctor` all green from this Mac; a concurrent-publish test passes locally **and** against remote (a 3-way publish to a `test` project); export round-trips | open the URL `roost publish` printed; republish → `/v2/`, and `/v1/` still opens |
+| 2 Publish | `store.ts` CAS; `model.ts`; begin/put/commit; registry, stream, raw, ds, reindex, whoami; `upload-ds.mjs`; CLI publish/project/stream/export/doctor with lint + secrets; quarantine state; unit + concurrency tests; SPEC 5.1/5.2 update | `roost doctor` all green from this Mac; a concurrent-publish test passes locally **and** against remote (a 3-way publish to a `test` project); export round-trips | open the URL `roost publish` printed; republish → `/v2/`, and `/v1/` still opens |
 | 3 Browse | `html.ts`, `layout.ts`, partials, `gen-lynx.mjs`, `islands.js`; home, project (stream/kind toggle), stream/kind views, `/kind/`; filters (row + sheet, query strings); archive endpoint + `?archived=1`; visual suite | contact sheet matches the artboards at both widths and both themes | home and project pages at phone width, the filter sheet, include-archived |
 | 4 Attention | `/triage` (inbox column ≥1000px, one-at-a-time with previous/next on phones), confirm + Undo toast, reclassify, quarantine review, publish anyway, reject; pins; "new" dots + `last_visit`; prefs endpoint + palette/theme controls; ntfy (steps 12–13) | quarantine acceptance test passes; palette persists across pages | an unattended test publish → ntfy `needs-you` push → confirm in triage; change the palette and see it on the next page |
 | 5 Report chrome | `chrome.ts` HTMLRewriter, pill and banners, `chrome.js` scroll/escape/versions/pin/archive, theme before paint, seen marking, theme-toggle interception | report visual states match `Report.dc.html`; seen clears the dot | open a fresh report → pill → switch to v1 → banner → pin → back home → dot gone, pinned row present |
