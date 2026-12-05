@@ -1,7 +1,7 @@
 // What the hub app (web/) reads: GET /api/hub, in roost-web's HubData shape (web/ui/src/types.ts), and the
 // sandboxed triage preview of a version that is not served.
 
-import { KINDS, PALETTES, filesProject, manifestKey, streamHidden, triageCard, versionKey, type Manifest, type ReportEntry } from './model';
+import { PALETTES, filesProject, manifestKey, reportKind, streamHidden, triageCard, versionKey, type Manifest, type ReportEntry } from './model';
 import { everything, isNew, viewer, type ViewEnv } from './pages/data';
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' } });
@@ -22,7 +22,7 @@ export function reportView(m: Manifest, e: ReportEntry, pins: string[], unread: 
   return {
     id: ref, slug: e.id, title: e.title, claim: e.claim ?? '', lead: e.summary,
     // A kind outside the eight only exists until the 2026-11 refile; show it as an investigation rather than break the app.
-    kind: (KINDS as readonly string[]).includes(e.kind) ? e.kind : 'investigation',
+    kind: reportKind(e.kind),
     project: m.project, stream: e.stream, palette: (PALETTES as readonly string[]).includes(e.palette ?? '') ? e.palette : 'catppuccin',
     versions, state, pinned: pins.includes(ref), archived: !!e.archived || streamHidden(m, e) || state === 'rejected',
     unread: !!latest && state === 'published' && unread(ref, latest.at),
@@ -53,7 +53,7 @@ export async function hub(env: ViewEnv, ctx: ExecutionContext) {
       const { why, proposed_stream, kind, stream } = triageCard(m, e, q);
       triage.push({
         id: r.id, reportId: r.id, run: ver.source.session ?? '', at: ver.published ?? e.created, matchedBy: why,
-        proposed: { project: m.project, stream: proposed_stream?.id ?? stream, kind: q?.pending_meta ? kind : r.kind },
+        proposed: { project: m.project, stream: proposed_stream?.id ?? stream, kind },
         ...(proposed_stream ? { newStream: true } : {}),
         why, secrets: ver.findings,
       });

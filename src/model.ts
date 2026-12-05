@@ -327,9 +327,11 @@ export function triageItem(m: Manifest, e: ReportEntry, projectTitle: string): T
   };
 }
 
+export const reportKind = (kind: string): Kind => KINDS.find((k) => k === kind) ?? 'investigation';
+
 export function triageCard(m: Manifest, e: ReportEntry, q: VersionEntry | undefined) {
   const meta = q && q.n > (e.latest ?? 0) ? q.pending_meta : undefined;
-  if (!meta) return { why: e.classification.why, proposed_stream: e.classification.proposed_stream, kind: e.kind, stream: e.stream };
+  if (!meta) return { why: e.classification.why, proposed_stream: e.classification.proposed_stream, kind: reportKind(e.kind), stream: e.stream };
   const stream = meta.stream ? findStream(m, meta.stream)?.id ?? null : null;
   return { why: meta.classification.why, proposed_stream: meta.proposed_stream, kind: meta.kind, stream };
 }
