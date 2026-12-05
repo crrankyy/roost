@@ -248,23 +248,6 @@ export async function streamPost(req: Request, env: ApiEnv, project: string, str
   return json(result);
 }
 
-/**
- * POST /api/refile/<project>/<id> {kind}: files an existing report under one of the eight kinds. Used once, to move
- * reports published under the old 13 kinds; new reports carry their kind in their own page.
- */
-export async function refile(req: Request, env: ApiEnv, project: string, id: string) {
-  const b = await body<any>(req);
-  if (!KINDS.includes(b?.kind)) throw new ApiError(422, 'unknown_kind', `Kind must be one of ${KINDS.join(', ')}`, 'kind');
-  const entry = await casUpdate<Manifest, any>(env.REPORTS, manifestKey(project), (m) => {
-    const e = m?.reports.find((r) => r.id === id);
-    if (!m || !e) throw new ApiError(404, 'unknown_report');
-    e.kind = b.kind;
-    m.updated = now();
-    return { doc: m, result: e };
-  });
-  return json({ id, kind: entry.kind });
-}
-
 // ---------- export, design system ----------
 
 export async function rawGet(env: ApiEnv, project: string, id: string, n: number, path: string) {

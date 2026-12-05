@@ -222,15 +222,6 @@ describe('publish', () => {
     expect((await manifest('alpha')).reports.find((r) => r.id === '2026-11-17-mis')!.versions[0].state).toBe('pending');
   });
 
-  it('refile moves a report to one of the eight kinds, and only those', async () => {
-    await R2.put('p/alpha/manifest.json', JSON.stringify({ ...(await manifest('alpha')), reports: [...(await manifest('alpha')).reports, { ...(await manifest('alpha')).reports[0], id: '2026-10-01-old', kind: 'explainer' }] }));
-    expect((await api('/api/refile/alpha/2026-10-01-old', 'POST', { kind: 'research' })).body.error.code).toBe('unknown_kind');
-    expect((await api('/api/refile/alpha/2026-10-01-old', 'POST', { kind: 'architecture' })).body).toEqual({ id: '2026-10-01-old', kind: 'architecture' });
-    expect((await manifest('alpha')).reports.find((r) => r.id === '2026-10-01-old')!.kind).toBe('architecture');
-    expect((await api('/api/refile/alpha/2026-10-01-ghost', 'POST', { kind: 'audit' })).status).toBe(404);
-    expect((await call('/api/refile/alpha/2026-10-01-old', { jwt: await browser(), method: 'POST', body: '{"kind":"audit"}' })).status).toBe(403);
-  });
-
   it('browser identity cannot publish', async () => {
     const r = await call('/api/publish', { jwt: await browser(), method: 'POST', body: '{}' });
     expect(r.status).toBe(403);

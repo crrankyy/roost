@@ -21,7 +21,7 @@ export function reportView(m: Manifest, e: ReportEntry, pins: string[], unread: 
   const latest = versions.at(-1);
   return {
     id: ref, slug: e.id, title: e.title, claim: e.claim ?? '', lead: e.summary,
-    // A kind outside the eight only exists until the 2026-11 refile; show it as an investigation rather than break the app.
+    // A stored kind outside the eight (from before 2026-11) shows as an investigation rather than breaking the app.
     kind: reportKind(e.kind),
     project: m.project, stream: e.stream, palette: (PALETTES as readonly string[]).includes(e.palette ?? '') ? e.palette : 'catppuccin',
     versions, state, pinned: pins.includes(ref), archived: !!e.archived || streamHidden(m, e) || state === 'rejected',
