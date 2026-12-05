@@ -100,6 +100,42 @@ describe('publish', () => {
     expect((await call(`${b.body.put_base}index.html`, { jwt: svc, method: 'PUT', body: abc })).status).toBe(409);
   });
 
+  const keyed = async (id: string, upload?: unknown) => {
+    const html = page({ project: 'alpha', title: 't' });
+    const body = { project: 'alpha', id, kind: 'investigation', title: 't', files: [{ path: 'index.html', size: html.length, sha256: await sha(html) }], ...(upload === undefined ? {} : { upload }) };
+    return { html, body };
+  };
+
+  it('a retried begin with the same upload key gets the same pending version', async () => {
+    const { body } = await keyed('2026-12-06-retry', 'a'.repeat(64));
+    const first = await api('/api/publish', 'POST', body);
+    const again = await api('/api/publish', 'POST', { ...body, change_note: 'retried' });
+    expect(first.status).toBe(201);
+    expect(again.body).toEqual(first.body);
+    const e = (await manifest('alpha')).reports.find((r) => r.id === '2026-12-06-retry')!;
+    expect(e.versions.map((v) => [v.n, v.state, v.change_note])).toEqual([[1, 'pending', 'retried']]);
+  });
+
+  it('the same upload key after its version went live makes a new version', async () => {
+    const { html, body } = await keyed('2026-12-06-relive', 'b'.repeat(64));
+    const first = await api('/api/publish', 'POST', body);
+    expect((await call(`${first.body.put_base}index.html`, { jwt: svc, method: 'PUT', body: html })).status).toBe(200);
+    expect((await api(`${first.body.put_base}commit`, 'POST', {})).body.state).toBe('live');
+    const again = await api('/api/publish', 'POST', body);
+    expect(again.body.version).toBe(2);
+  });
+
+  it('refuses a malformed upload key and still takes a begin without one', async () => {
+    for (const upload of ['A'.repeat(64), 'a'.repeat(63), crypto.randomUUID(), 7]) {
+      const r = await api('/api/publish', 'POST', (await keyed('2026-12-06-badkey', upload)).body);
+      expect(r.status, String(upload)).toBe(400);
+      expect(r.body.error).toMatchObject({ code: 'bad_field', field: 'upload' });
+    }
+    const old = await api('/api/publish', 'POST', (await keyed('2026-12-06-nokey')).body);
+    expect(old.status).toBe(201);
+    expect(old.body.version).toBe(1);
+  });
+
   it('new streams: created when attended, only proposed when unattended', async () => {
     const a = await publish('alpha', '2026-10-29-s1', 's', { new_stream: { id: 'auth', title: 'Auth', description: 'auth work' } });
     expect(a.status).toBe(200);
