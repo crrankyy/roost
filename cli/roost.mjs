@@ -2,7 +2,7 @@
 // roost: the Roost publisher CLI (SPEC 5, PLAN 5). One file, Node 20+, built-ins and fetch only.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 export const KINDS = ['investigation', 'architecture', 'audit', 'benchmark', 'decision', 'postmortem', 'status', 'changelog'];
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MB = 1024 * 1024;
-const TEXT_EXT = /\.(html?|css|m?js|json|md|txt|csv|svg|xml|ts|ya?ml|env)$/i;
 const CT = {
   html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8',
   mjs: 'text/javascript; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg',
@@ -141,15 +140,23 @@ export function resolveProject(registry, cwd, remote = git(['remote', 'get-url',
 
 // ---------- files, lint, secrets ----------
 
+/** Every file the folder publishes. A symlink is followed only when it resolves inside the folder. */
 export function listFiles(dir) {
+  const root = realpathSync(dir) + sep;
   const out = [];
   const walk = (d) => {
     for (const name of readdirSync(d).sort()) {
       if (name.startsWith('.')) continue; // .DS_Store, .git and other dotfiles never publish
       const p = join(d, name);
-      const st = statSync(p);
+      const path = relative(dir, p).split(sep).join('/');
+      let st = lstatSync(p);
+      if (st.isSymbolicLink()) {
+        if (!existsSync(p)) throw new CliError(`${path} is a broken link`, EXIT.invalid);
+        if (!(realpathSync(p) + sep).startsWith(root)) throw new CliError(`${path} links outside the folder`, EXIT.invalid);
+        st = statSync(p);
+      }
       if (st.isDirectory()) walk(p);
-      else if (st.isFile()) out.push({ path: relative(dir, p).split(sep).join('/'), abs: p, size: st.size });
+      else if (st.isFile()) out.push({ path, abs: p, size: st.size });
     }
   };
   walk(dir);
@@ -292,8 +299,10 @@ export function scanSecrets(files, { allowEmails = [] } = {}) {
     if (!seen.has(k)) { seen.add(k); findings.push({ file, line, kind, masked: mask(value) }); }
   };
   for (const f of files) {
-    if (!TEXT_EXT.test(f.path) || f.size > 10 * MB) continue;
-    const text = readFileSync(f.abs, 'utf8');
+    if (f.size > 10 * MB) continue;
+    const bytes = readFileSync(f.abs);
+    if (bytes.subarray(0, 8000).includes(0)) continue;
+    const text = bytes.toString('utf8');
     for (const [kind, re, group] of SECRET_PATTERNS) {
       for (const m of text.matchAll(re)) {
         const v = m[group ?? 0] ?? m[0];
