@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+const repo = new URL('..', new URL('..', import.meta.url)).pathname;
+const run = (script, home) => {
+  const env = { PATH: process.env.PATH, HOME: home };
+  return spawnSync('bash', [script], { cwd: home, env, encoding: 'utf8' });
+};
+
+test('install.sh copies cli/roost.mjs into the installed skill from any cwd, and exits 0', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'roost-install-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const r = run(join(repo, 'scripts/install.sh'), home);
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const installed = join(home, '.claude/skills/roost-report/bin/roost.mjs');
+  assert.deepEqual(readFileSync(installed), readFileSync(join(repo, 'cli/roost.mjs')));
+  assert.ok(existsSync(join(home, '.claude/skills/roost-report/SKILL.md')));
+  assert.ok(existsSync(join(home, '.local/bin/roost')));
+});
+
+test('install.sh fails loudly, and installs nothing, when cli/roost.mjs is missing', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'roost-install-'));
+  const scratch = mkdtempSync(join(tmpdir(), 'roost-repo-'));
+  t.after(() => { rmSync(home, { recursive: true, force: true }); rmSync(scratch, { recursive: true, force: true }); });
+  cpSync(join(repo, 'scripts'), join(scratch, 'scripts'), { recursive: true });
+  cpSync(join(repo, 'skill'), join(scratch, 'skill'), { recursive: true });
+  const r = run(join(scratch, 'scripts/install.sh'), home);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /missing .*cli\/roost\.mjs/);
+  assert.equal(existsSync(join(home, '.claude/skills/roost-report')), false);
+});
