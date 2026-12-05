@@ -139,6 +139,26 @@ describe('a quarantined version never describes the live report', () => {
     expect(await listed(id)).toMatchObject({ title: 'Second title', version: 2 });
     expect(await record(id, 1)).toMatchObject({ version: 1, title: 'First title', summary: 'First summary' });
   });
+
+  const hubText = async () => JSON.stringify(await (await call('/api/hub', { jwt: web })).json<any>());
+
+  it('a quarantined first publish shows none of its title or summary on the hub, before or after reject', async () => {
+    const id = '2026-12-06-firstq';
+    await version(id, 'Leaky first title', 'Leaky first summary', leaky);
+    const before = JSON.parse(await hubText());
+    expect(before.reports.find((r: any) => r.id === `tri/${id}`)).toMatchObject({ state: 'quarantined' });
+    expect(before.triage.find((t: any) => t.id === `tri/${id}`)).toBeTruthy();
+    expect(await hubText()).not.toMatch(/Leaky first/);
+    await act(`tri/${id}`, { action: 'reject' });
+    expect(await hubText()).not.toMatch(/Leaky first/);
+  });
+
+  it('publish anyway on a quarantined first publish makes it describe the report', async () => {
+    const id = '2026-12-06-firstq-publish';
+    await version(id, 'Leaky first title', 'Leaky first summary', leaky);
+    await act(`tri/${id}`, { action: 'publish' });
+    expect(await described(id)).toEqual({ title: 'Leaky first title', summary: 'Leaky first summary', latest: 1, states: ['live'] });
+  });
 });
 
 describe('publish anyway applies what the triage card shows', () => {
