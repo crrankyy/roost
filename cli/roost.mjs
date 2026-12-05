@@ -461,7 +461,6 @@ async function cmdPublish({ pos, flags }, cfg, log) {
   for (let attempt = 0; ; attempt++) {
     try { done = (await req(`${begun.put_base}commit`, { method: 'POST', body: {} })).data; break; } catch (e) { if (attempt >= 2) throw e; }
   }
-  if (done.index_stale) await req('/api/reindex', { method: 'POST', retry: true }).catch(() => {});
   const url = cfg.url + done.url;
   const notified = await notifyPublish(cfg, { title, project: projectRec.title, kind, url, needsYou: !!done.triage }, log);
   log(`${done.state === 'quarantined' ? 'Quarantined (needs review in /triage)' : 'Published'}: ${url}`);

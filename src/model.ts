@@ -70,10 +70,6 @@ export const REPORT_ID_RE = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const manifestKey = (project: string) => `p/${project}/manifest.json`;
 export const versionKey = (project: string, id: string, n: number, path: string) => `p/${project}/r/${id}/v${n}/${path}`;
 
-export const DAY_MS = 86_400_000;
-export const ACTIVE_DAYS = 14;
-export const RECENT_LIMIT = 100;
-
 // ---------- publish ----------
 
 export interface PublishMeta {
@@ -289,48 +285,10 @@ export function streamOp(cur: Manifest | null, project: string, id: string, o: S
   return { doc: m, result: s };
 }
 
-// ---------- global index ----------
-
-export interface RecentItem {
-  project: string; project_title: string; id: string; title: string; summary: string; kind: Kind;
-  stream: string | null; status: ReportEntry['status']; published: string; version: number; versions: number;
-}
-export interface TriageItem extends Omit<RecentItem, 'status' | 'versions'> {
-  quarantined: boolean; findings: Finding[]; why: string; unattended: boolean; versions: number;
-  proposed_stream?: { id: string; title: string };
-}
-export interface ProjectSummary { id: string; title: string; reports: number; active_streams: number; last: string | null }
-export interface StreamSummary {
-  project: string; project_title: string; id: string; title: string; reports: number; last_report: string; spark: number[];
-}
-export interface RecentIndex {
-  updated: string; reports: RecentItem[]; triage: TriageItem[]; projects: ProjectSummary[]; streams: StreamSummary[];
-}
-
 export const streamHidden = (m: Manifest, e: ReportEntry) =>
   !!e.stream && m.streams.find((s) => s.id === e.stream)?.status === 'archived';
-export const visible = (m: Manifest, e: ReportEntry) => e.latest !== null && !e.archived && !e.moved_to && !streamHidden(m, e);
 /** Where a report's files live in R2 (its original project, if it was moved). */
 export const filesProject = (m: Manifest, e: ReportEntry) => e.home ?? m.project;
-
-export function liveVersion(e: ReportEntry): VersionEntry | undefined {
-  return e.versions.find((v) => v.n === e.latest);
-}
-
-export function triageItem(m: Manifest, e: ReportEntry, projectTitle: string): TriageItem | null {
-  if (e.archived || e.moved_to) return null;
-  const q = [...e.versions].reverse().find((v) => v.state === 'quarantined');
-  if (!q && !e.classification.triage) return null;
-  const v = q ?? liveVersion(e);
-  if (!v) return null;
-  const { why, proposed_stream, kind, stream } = triageCard(m, e, q);
-  return {
-    project: m.project, project_title: projectTitle, id: e.id, title: e.title, summary: e.summary, kind,
-    stream, published: v.published ?? '', version: v.n, quarantined: !!q, findings: q?.findings ?? [],
-    why, unattended: v.source.unattended, versions: e.versions.length,
-    ...(proposed_stream ? { proposed_stream } : {}),
-  };
-}
 
 export const reportKind = (kind: string): Kind => KINDS.find((k) => k === kind) ?? 'investigation';
 
@@ -339,48 +297,6 @@ export function triageCard(m: Manifest, e: ReportEntry, q: VersionEntry | undefi
   if (!meta) return { why: e.classification.why, proposed_stream: e.classification.proposed_stream, kind: reportKind(e.kind), stream: e.stream };
   const stream = meta.stream ? findStream(m, meta.stream)?.id ?? null : null;
   return { why: meta.classification.why, proposed_stream: meta.proposed_stream, kind: meta.kind, stream };
-}
-
-/** Everything one project contributes to the index, derived from its manifest alone. */
-export function projectSlice(m: Manifest, p: Project, now: string) {
-  if (p.status === 'archived') return { reports: [], triage: [], project: null, streams: [] };
-  const live = m.reports.filter((e) => visible(m, e));
-  const reports: RecentItem[] = live.map((e) => ({
-    project: m.project, project_title: p.title, id: e.id, title: e.title, summary: e.summary, kind: e.kind,
-    stream: e.stream, status: e.status, published: liveVersion(e)!.published ?? '', version: e.latest!,
-    versions: e.versions.filter((v) => v.state === 'live').length,
-  }));
-  const triage = m.reports.map((e) => triageItem(m, e, p.title)).filter((t): t is TriageItem => !!t);
-  const cutoff = Date.parse(now) - ACTIVE_DAYS * DAY_MS;
-  const streams: StreamSummary[] = m.streams
-    .filter((s) => s.status === 'active' && s.last_report && Date.parse(s.last_report) >= cutoff)
-    .map((s) => {
-      const mine = live.filter((e) => e.stream === s.id);
-      const spark = Array(10).fill(0);
-      for (const e of mine) for (const v of e.versions) {
-        if (v.state !== 'live' || !v.published) continue;
-        const b = Math.floor(((Date.parse(v.published) - cutoff) / (ACTIVE_DAYS * DAY_MS)) * 10);
-        if (b >= 0 && b < 10) spark[b]++;
-      }
-      return { project: m.project, project_title: p.title, id: s.id, title: s.title, reports: mine.length, last_report: s.last_report!, spark };
-    });
-  const last = reports.reduce<string | null>((a, r) => (!a || r.published > a ? r.published : a), null);
-  return { reports, triage, project: { id: p.id, title: p.title, reports: reports.length, active_streams: streams.length, last }, streams };
-}
-
-/** Replaces one project's slice in the index. Recomputing (not patching) lets any later write heal a missed one. */
-export function mergeSlice(cur: RecentIndex | null, projectId: string, slice: ReturnType<typeof projectSlice>, now: string): RecentIndex {
-  const i = cur ?? { updated: now, reports: [], triage: [], projects: [], streams: [] };
-  const other = <T extends { project: string }>(xs: T[]) => xs.filter((x) => x.project !== projectId);
-  const byDate = (a: { published: string }, b: { published: string }) => b.published.localeCompare(a.published);
-  return {
-    updated: now,
-    reports: [...other(i.reports), ...slice.reports].sort(byDate).slice(0, RECENT_LIMIT),
-    triage: [...other(i.triage), ...slice.triage].sort(byDate),
-    projects: [...i.projects.filter((p) => p.id !== projectId), ...(slice.project ? [slice.project] : [])]
-      .sort((a, b) => (b.last ?? '').localeCompare(a.last ?? '')),
-    streams: [...other(i.streams), ...slice.streams].sort((a, b) => b.last_report.localeCompare(a.last_report)),
-  };
 }
 
 // ---------- triage (SPEC 5.4, 5.5) ----------

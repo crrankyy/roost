@@ -240,7 +240,7 @@ test('publish: a begin that meets 5xx is retried with the same upload key', asyn
       return [201, { upload: b.upload, id: b.id, version: 1, put_base: `/api/publish/alpha/${b.id}/1/${b.upload}/` }];
     }
     if (method === 'PUT') return [200, { ok: true }];
-    if (url.endsWith('/commit')) return [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false, index_stale: false }];
+    if (url.endsWith('/commit')) return [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false }];
     return [404, {}];
   });
   const r = await roost('publish', 'test/fixtures/good', '--confirmed');
@@ -252,7 +252,7 @@ test('publish: a begin that meets 5xx is retried with the same upload key', asyn
   assert.equal(sent[0].upload, uploadKey(sent[0].id, sent[0].files));
 });
 
-test('publish: each file PUT, the commit and the reindex that meet 5xx are retried', async (t) => {
+test('publish: each file PUT and the commit that meet 5xx are retried', async (t) => {
   const { seen, roost } = await fakeRoost(t, ({ method, url, body }, all) => {
     const first = all.filter((h) => h.method === method && h.url === url).length === 1;
     if (url === '/api/registry') return [200, { projects: [{ id: 'alpha', title: 'Alpha', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }];
@@ -263,8 +263,7 @@ test('publish: each file PUT, the commit and the reindex that meet 5xx are retri
     }
     if (first) return [503, {}];
     if (method === 'PUT') return [200, { ok: true }];
-    if (url.endsWith('/commit')) return [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false, index_stale: true }];
-    if (url === '/api/reindex') return [200, { ok: true }];
+    if (url.endsWith('/commit')) return [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false }];
     return [404, {}];
   });
   const r = await roost('publish', 'test/fixtures/good', '--confirmed');
@@ -274,7 +273,6 @@ test('publish: each file PUT, the commit and the reindex that meet 5xx are retri
   assert.ok(puts.length >= 2);
   for (const u of puts) assert.equal(count((h) => h.method === 'PUT' && h.url === u), 2, u);
   assert.equal(count((h) => h.url.endsWith('/commit')), 2);
-  assert.equal(count((h) => h.url === '/api/reindex'), 2);
 });
 
 test('publish: a commit that keeps meeting 5xx is sent three times, by its own loop', async (t) => {
