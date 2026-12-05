@@ -28,7 +28,7 @@ npm run preview     # serves dist/
 
 ## Notes
 
-- **Reports are never rewritten.** A report's link is its id and version only; project, stream and kind are metadata, so reclassifying never breaks a link. In production a Worker serves each report at `/p/<project>/r/<slug>/` and injects the bar the way `ReportPage.tsx` does here.
+- **Reports are never rewritten.** A report's link is its id and version only; project, stream and kind are metadata, so reclassifying never breaks a link. Report ids are opaque, chosen by the Worker at the first publish. In production a Worker serves each report at `/p/<project>/r/<id>/` and injects the bar the way `ReportPage.tsx` does here.
 - **Changing the hub's look:** edit `ui/src/roost.css`, then rebuild `ui/bundle.css`: it is the six theme files from the report-builder's `assets/themes/` (each `:root {` selector rewritten to `.roost-scope[data-palette="<name>"] {`, Catppuccin also keeping `:root`), then `assets/report.css`, `assets/charts.css` and `ui/src/roost.css`, concatenated in that order.
 - **Charts** in `Chart` and `Spark` are drawn by the report-builder's `charts.js` (`window.ReportCharts`). The app itself does not need it; the reports carry their own.
 - **Fonts:** none are bundled. Body text uses Coolvetica where installed, then the system sans.
