@@ -32,7 +32,7 @@ roost/
     auth.ts              Access JWT verification (WebCrypto RS256, JWKS cache), identity
     routes.ts            the routing table (§2.1) as a plain array of [method, pattern, handler]
     store.ts             R2 JSON get/put, casUpdate() with onlyIf + retries, KV helpers
-    model.ts             TypeScript types (§3.2) + pure manifest/index transforms (unit-tested)
+    model.ts             TypeScript types (§3.2) + pure manifest transforms (unit-tested)
     kinds.ts             the 13 kinds, labels, typed-field names (CLI keeps a copy; a test asserts equality)
     publish.ts           begin / put / commit / ds-put handlers
     viewer.ts            pin, prefs, archive, triage actions
@@ -96,7 +96,6 @@ No router: about 30 routes fit a small pattern-matching table, so Hono isn't wor
 | POST | `/api/stream/<project>/<stream>` | service | rename / merge / done / archive |
 | GET | `/api/raw/<project>/<id>/v<N>/<path>` | service | raw bytes, any state, no chrome (export) |
 | PUT | `/api/ds/lynx-reports/v1/<path>` | service | create-if-absent; 200 if identical, 409 if different |
-| POST | `/api/reindex` | service | rebuild `index/recent.json` from all manifests |
 | GET | `/api/whoami` | any valid | `{identity, email?, common_name?}` for `roost doctor` |
 | POST | `/api/pin` | browser | `{ref, pinned}` |
 | POST | `/api/prefs` | browser | `{theme?, palette?}` |
@@ -164,7 +163,7 @@ Everything sits behind Access, so nothing is `public`.
 
 ### 3.1 R2 keys
 
-Same as SPEC 4: `registry/projects.json`, `index/recent.json`, `p/<project>/manifest.json`, `p/<project>/r/<id>/v<N>/{index.html,report.json,assets/…}`, and `ds/lynx-reports/v1/…`. No other prefixes.
+Same as SPEC 4: `registry/projects.json`, `p/<project>/manifest.json`, `p/<project>/r/<id>/v<N>/{index.html,report.json,assets/…}`, and `ds/lynx-reports/v1/…`. No other prefixes.
 
 ### 3.2 Schemas
 
@@ -196,12 +195,6 @@ interface VersionEntry { n: number; state: 'pending'|'live'|'quarantined'|'rejec
   published: string|null; change_note: string;
   findings: { file: string; line: number; kind: string; masked: string }[];
   allow_secrets: boolean; source: { branch?: string; commit?: string; session?: string; unattended: boolean } }
-
-interface RecentIndex { updated: string;
-  reports: RecentItem[];          // latest 100 live, non-archived, across projects
-  triage: TriageItem[];           // all open triage + quarantine items
-  projects: ProjectSummary[];     // counts, active-stream count, last activity
-  streams: StreamSummary[] }      // streams with a report in the last 14 days, with 10-bucket spark counts
 ```
 
 `report.json` holds exactly the SPEC 3.4 shape, written once at commit and never rewritten.
@@ -221,8 +214,7 @@ R2 has no multi-object transactions, so "atomically" (SPEC 5.2) becomes the foll
 1. **Begin** CAS-appends `VersionEntry{n: max(n)+1, state: 'pending'}` to the manifest. The version number is claimed *before* any file is written, so two concurrent publishes can never write the same `v<N>` keys.
 2. **PUT** each file streams to `p/…/v<N>/<path>` with R2's `sha256` integrity check. A PUT is accepted only for a pending version, for a declared path, and when the object does not already exist. Nothing is ever overwritten.
 3. **Commit** checks that every declared file exists, writes `report.json` (create-if-absent), then CASes the manifest: the version becomes `live` (or `quarantined`), and `latest`, the classification, the stream's `last_report`, `supersedes` and `triage` are set. This step is idempotent: running it again on a committed upload returns the same result.
-4. **Index:** CAS `index/recent.json` by *recomputing this project's slice from its manifest* (not by applying a delta). Any later successful write therefore heals an index that missed an update. If the index CAS is exhausted, the publish still succeeds, the response carries `index_stale: true`, and the CLI calls `/api/reindex`.
-5. **ntfy** runs in `ctx.waitUntil` after commit.
+4. **ntfy** runs in `ctx.waitUntil` after commit.
 
 The manifest is the source of truth. A crash between steps leaves at most a `pending` version: never served, and never shown in lists. The CLI retries commit, and `roost doctor` lists pending versions older than an hour. An abandoned pending version keeps its number, so a gap can appear (§10 Q4).
 
@@ -242,13 +234,12 @@ All requests and responses are JSON unless noted. Errors look like `{ "error": {
 |---|---|---|---|
 | `POST /api/publish` (service) | `{project, id?, slug?, title, summary, kind, stream?, tags, status, typed, change_note, supersedes?, classification:{why, triage, confirmed}, proposed_stream?, source, unattended, allow_secrets, findings[], files:[{path,size,sha256}]}` | `{upload, id, version, put_base}` | 400 bad body, 404 project, 409 cas, 413 size, 422 `unknown_kind` / `unknown_stream` / `project_archived` / `bad_path` |
 | `PUT /api/publish/<upload>/<path>` (service) | raw bytes, `Content-Type` | `{ok:true}` | 404 upload, 409 not pending / exists, 413, 422 undeclared path / sha mismatch |
-| `POST /api/publish/<upload>/commit` (service) | `{}` | `{url, project, id, version, state:'live'\|'quarantined', triage, index_stale}` | 404, 409, 422 `missing_files` |
+| `POST /api/publish/<upload>/commit` (service) | `{}` | `{url, project, id, version, state:'live'\|'quarantined', triage}` | 404, 409, 422 `missing_files` |
 | `GET/PUT /api/registry` (service) | PUT: `Registry` + `If-Match` | `Registry` + `ETag` | 409 etag, 422 invalid (id rules, immutability of ids that have reports) |
 | `GET /api/manifest/<p>` (service) | — | `Manifest` | 404 |
 | `POST /api/stream/<p>/<s>` (service) | `{op:'create'\|'rename'\|'merge'\|'done'\|'archive'\|'unarchive', to?, title?, description?}` | `Stream` | 404, 409, 422 |
 | `GET /api/raw/<p>/<id>/v<N>/<path>` (service) | — | raw bytes | 404 |
 | `PUT /api/ds/lynx-reports/v1/<path>` (service) | raw bytes | `{status:'created'\|'same'}` | 409 `ds_immutable` |
-| `POST /api/reindex` (service) | — | `{reports, triage}` counts | — |
 | `GET /api/whoami` (any) | — | `{identity, email?, common_name?}` | 403 |
 | `POST /api/pin` (browser) | `{ref, pinned}` | `{pins}` | 404 ref |
 | `POST /api/prefs` (browser) | `{theme?, palette?}` | `Prefs` | 422 unknown palette/theme |
@@ -435,12 +426,12 @@ No secret ever lands in the repo: `.gitignore` covers `.dev.vars`, `.roost/` and
   - every secret pattern, including masking, and no false positive on the DS files and `memory-research.html`;
   - remote/path normalisation and globbing;
   - flag parsing and exit codes;
-  - `model.ts` transforms (begin, commit, quarantine, triage confirm/undo/reclassify, archive, supersede, stream rename/merge alias, index slice recompute), imported directly in vitest;
+  - `model.ts` transforms (begin, commit, quarantine, triage confirm/undo/reclassify, archive, supersede, stream rename/merge alias), imported directly in vitest;
   - a test that the kinds list is equal in the CLI and the Worker.
 - **Worker (`vitest` + `@cloudflare/vitest-pool-workers`, local R2/KV):** JWTs are minted with a test RSA key, and `fetchMock` serves the certs.
   - No header, a bad signature, the wrong aud or an expired token → **403** on `/`, `/_ds/…`, `/api/publish` and a report URL.
   - Browser identity on `/api/publish` → 403. Service identity on `/api/pin` → 403.
-  - **Concurrent publishes:** `Promise.all` of 5 full begin → put → commit flows to one project, some to the same report id. Every one succeeds, versions are `1..N` with no duplicates, the manifest lists every one, and `recent.json` agrees.
+  - **Concurrent publishes:** `Promise.all` of 5 full begin → put → commit flows to one project, some to the same report id. Every one succeeds, versions are `1..N` with no duplicates, the manifest lists every one.
   - Republish → v2. v1 still serves, with the "older version" banner.
   - Archive → the report is gone from home, the project page and kind views; its URL serves with the archived banner; unarchive restores it.
   - Unattended publish with a fake AWS key → `quarantined`, not served (404 page), shown in `/triage` masked `••••MPLE`.
@@ -461,7 +452,7 @@ Each phase is a branch `phase-N-<name>`, as a commit series, and ends with a "ho
 | # | Work items | Done when | You check on your phone |
 |---|---|---|---|
 | 1 Serve | git init; scaffold; `auth.ts`; R2 serving of versions + `/_ds/`; a minimal manifest read for "latest"; Not-available page; deploy + Access (steps 1–7); Worker tests for 403 and serving | all tests green; unauthenticated `curl` of `/`, `/_ds/…/tokens.css` and `/api/whoami` → 403 | log in through Access, open `/p/demo/r/2026-10-29-memory-research/` and `/v1/`; the report renders with DS styles |
-| 2 Publish | `store.ts` CAS; `model.ts`; begin/put/commit; registry, stream, raw, ds, reindex, whoami; `upload-ds.mjs`; CLI publish/project/stream/export/doctor with lint + secrets; quarantine state; unit + concurrency tests; SPEC 5.1/5.2 update | `roost doctor` all green from this Mac; a concurrent-publish test passes locally **and** against remote (a 3-way publish to a `test` project); export round-trips | open the URL `roost publish` printed; republish → `/v2/`, and `/v1/` still opens |
+| 2 Publish | `store.ts` CAS; `model.ts`; begin/put/commit; registry, stream, raw, ds, whoami; `upload-ds.mjs`; CLI publish/project/stream/export/doctor with lint + secrets; quarantine state; unit + concurrency tests; SPEC 5.1/5.2 update | `roost doctor` all green from this Mac; a concurrent-publish test passes locally **and** against remote (a 3-way publish to a `test` project); export round-trips | open the URL `roost publish` printed; republish → `/v2/`, and `/v1/` still opens |
 | 3 Browse | `html.ts`, `layout.ts`, partials, `gen-lynx.mjs`, `islands.js`; home, project (stream/kind toggle), stream/kind views, `/kind/`; filters (row + sheet, query strings); archive endpoint + `?archived=1`; visual suite | contact sheet matches the artboards at both widths and both themes | home and project pages at phone width, the filter sheet, include-archived |
 | 4 Attention | `/triage` (inbox column ≥1000px, one-at-a-time with previous/next on phones), confirm + Undo toast, reclassify, quarantine review, publish anyway, reject; pins; "new" dots + `last_visit`; prefs endpoint + palette/theme controls; ntfy (steps 12–13) | quarantine acceptance test passes; palette persists across pages | an unattended test publish → ntfy `needs-you` push → confirm in triage; change the palette and see it on the next page |
 | 5 Report chrome | `chrome.ts` HTMLRewriter, pill and banners, `chrome.js` scroll/escape/versions/pin/archive, theme before paint, seen marking, theme-toggle interception | report visual states match `Report.dc.html`; seen clears the dot | open a fresh report → pill → switch to v1 → banner → pin → back home → dot gone, pinned row present |
@@ -471,7 +462,7 @@ Each phase is a branch `phase-N-<name>`, as a commit series, and ends with a "ho
 
 **Spec conflicts and changes I'd make (I'll update SPEC.md in the phase noted):**
 1. **ASK. Who sends ntfy, and where the topic lives.** SPEC 5.2 step 7 has the CLI notify (with a `ROOST_NTFY_TOPIC` override), while SPEC 5.6 and 9 have the Worker secret `NTFY_TOPIC` *and* the topic in R2 `config/settings.json`. I recommend the Worker sends after commit, because that is one place and it covers browser-triggered events. The topic would live only in the secret: anything in settings.json is not a secret. I'd drop `ROOST_NTFY_TOPIC`. Phase 2.
-2. **"Atomically"** (5.2 step 6) isn't possible across R2 objects. It becomes "manifest first, then a self-healing index" (§3.4). Phase 2.
+2. **"Atomically"** (5.2 step 6) isn't possible across R2 objects. It becomes "manifest first, then report.json" (§3.4); there is no global index. Phase 2.
 3. **The upload format** becomes begin / PUT / commit (you've agreed). This changes 5.1 and 5.2 and adds `--confirmed` and `--why`. Phase 2.
 4. **ASK. Version gaps.** An abandoned upload keeps its claimed number, so a report could show v1, v2, v4. The alternative, staging plus a copy at commit, doubles R2 writes and leaves staging objects forever, because nothing may be deleted. I'd accept gaps; they only happen if a publish dies and is never retried.
 5. **New var `SERVICE_TOKEN_ID`** (the Client ID) tells service from browser identity. Phase 1/2, SPEC 9.

@@ -33,7 +33,7 @@ One Worker fronts everything. R2 holds reports, manifests, the registry and the 
 
 ```
 Publisher CLI (run by Claude Code) ──service token──┐
-                                                    ├──> Cloudflare Access ──> Worker `roost` ──┬── R2 `roost`   (reports, manifests, registry, settings, /_ds files)
+                                                    ├──> Cloudflare Access ──> Worker `roost` ──┬── R2 `roost`   (reports, manifests, registry, /_ds files)
 Browser (phone or laptop) ─────────email login─────┘                          (checks the JWT) ├── KV `ROOST_STATE` (pins, seen, theme, palette)
                                                                                                 └── ntfy.sh (push to phone)
 ```
@@ -41,7 +41,7 @@ Browser (phone or laptop) ─────────email login─────�
 | Component | Role | Notes |
 | --- | --- | --- |
 | Worker `roost` | Serves report files, renders the hub pages, injects report chrome, exposes the publish and viewer APIs | Stateless; config in `wrangler.jsonc` |
-| R2 bucket `roost` | Report versions, project manifests, project registry, settings, design-system assets | Nothing is ever deleted |
+| R2 bucket `roost` | Report versions, project manifests, project registry, design-system assets | Nothing is ever deleted |
 | KV namespace `ROOST_STATE` | Pins, last-visit time, opened report ids, theme and palette | Single user, a few small keys |
 | Cloudflare Access | Email login for the browser; service token for the publisher | One-click Access on the workers.dev route |
 | ntfy.sh | Push notifications on publish (including triage and quarantine), sent by the CLI | Random topic name in `ROOST_NTFY_TOPIC` on each machine, metadata only |
@@ -78,25 +78,20 @@ Stored at `registry/projects.json`. The user creates and edits projects with `ro
 
 ### 3.2 Kinds
 
-A closed, global vocabulary of 13 kinds, fixed in the Worker and CLI config. Adding a kind is a config change by the user. There is no catch-all kind.
+A closed, global vocabulary of eight kinds, the report types of the report-builder skill, fixed in the Worker and CLI (`KINDS` in `src/model.ts`). A report names its kind in its own `report:kind` tag. Adding a kind is a code change. There is no catch-all kind; a stored kind outside the eight shows as an investigation, and old `/kind/<old>/` URLs redirect to the nearest of the eight.
 
-| Kind | What it is | Boundary rule | Typed fields |
-| --- | --- | --- | --- |
-| investigation | Debugging, root-causing a bug or odd behaviour | Not a production event, else incident | `symptom`, `root_cause`, `resolved` |
-| incident | Something broke for real users | Has real impact and a timeline | `severity`, `started`, `duration`, `impact` |
-| review | Assessment of one change: PR, diff, branch | One change; a codebase sweep is an audit | `target_ref`, `verdict` |
-| audit | Systematic sweep: security, deps, tech debt, a11y, cost | Covers a surface, not one change | `scope`, `findings_count`, `severity_max` |
-| architecture | Design proposals, ADRs, system design | Decides what or how to structure | `decision_status` |
-| plan | Implementation, migration, rollout plans | Decides the order of work, design settled | `status`, `target_date` |
-| analysis | Data or metrics answering a question | Inputs are data already held | `dataset`, `question` |
-| benchmark | Performance measurements and comparisons | Has a baseline and numbers | `baseline_ref`, `headline_delta` |
-| experiment | Spikes, prototypes, A/B, hypothesis tests | Starts with a hypothesis, ends with an outcome | `hypothesis`, `outcome` |
-| research | Tool/library evaluations, comparisons, literature | Inputs mostly external | `question`, `recommendation` |
-| explainer | How something works: walkthroughs, onboarding | Describes, changes nothing | `subject` |
-| runbook | Operational procedures | Written to be executed | `last_verified` |
-| summary | Session recaps, progress, release notes, stream wrap-ups | Reports what was done | `period`, `release` |
+| Kind | What it is |
+| --- | --- |
+| investigation | Debugging, root-causing a bug or odd behaviour, and why something is slow |
+| architecture | How a settled design works: the parts, how data moves, limits |
+| audit | Systematic sweep or review of a surface or change: security, deps, tech debt, a11y, cost |
+| benchmark | Performance measurements and comparisons, with a baseline and numbers |
+| decision | A proposal or decision still being chosen: options, recommendation, risks |
+| postmortem | Something broke for real users: timeline, cause, impact, remediation |
+| status | Progress and session recaps: stages, what changed, blockers, next |
+| changelog | Release notes, latest release first |
 
-Tie-breaks: a perf investigation is an investigation when finding *why* it is slow and a benchmark when measuring *how fast*. A security review of one PR is a review; of the repo, an audit. A design-plus-rollout doc is architecture when the design is contested, a plan when settled. Typed fields are optional; the hub shows filled ones as badges.
+Tie-breaks: a perf investigation is an investigation when finding *why* it is slow and a benchmark when measuring *how fast*. A security review of one change or of a whole repo is an audit. A design still being chosen is a decision; one that is settled and explained is architecture.
 
 ### 3.3 Streams
 
@@ -141,7 +136,7 @@ Each version stores a `report.json` written by the publish API, never by the rep
 
 ### 3.5 Project manifest
 
-`p/<project>/manifest.json` is the index the Worker renders from: the project's streams plus one entry per report (current classification, latest version, the version list with dates and change notes, flags, triage state). Only the publish API and viewer actions write it. Writes are read-modify-write with an R2 ETag precondition (`onlyIf`; `etagDoesNotMatch: '*'` to create), retried up to six times with jittered backoff. A publish claims its version number in the manifest (as `pending`) before writing any file, so concurrent publishes never share a version; a pending version is never served or listed. A small global index (`index/recent.json`: the latest ~100 reports across projects, plus open triage items) is maintained alongside so the home page needs one read.
+`p/<project>/manifest.json` is the index the Worker renders from: the project's streams plus one entry per report (current classification, latest version, the version list with dates and change notes, flags, triage state). Only the publish API and viewer actions write it. Writes are read-modify-write with an R2 ETag precondition (`onlyIf`; `etagDoesNotMatch: '*'` to create), retried up to six times with jittered backoff. A publish claims its version number in the manifest (as `pending`) before writing any file, so concurrent publishes never share a version; a pending version is never served or listed. The home page reads every project's manifest on each load; that is fine for tens of projects.
 
 ## 4. URLs and storage layout
 
@@ -167,7 +162,6 @@ Query parameters on any index: `?archived=1` includes archived items; `?from=YYY
 
 ```
 registry/projects.json
-index/recent.json
 p/<project>/manifest.json
 p/<project>/r/<id>/v<N>/index.html
 p/<project>/r/<id>/v<N>/report.json
@@ -206,7 +200,7 @@ A single Node script (Node 20+, no dependencies), shipped with the Claude Code s
 3. **Lint** the folder against the authoring contract (section 7): errors stop the publish, warnings print.
 4. **Scan for secrets**; findings are warnings (see 5.5).
 5. **Confirm** with the user when any confidence rule says ask, as one combined question.
-6. **Upload** in three steps, so no request parses a large body (the free plan allows 10 ms of CPU): `POST /api/publish` validates and claims version N in the manifest; each file is `PUT` and streamed into R2 with its sha256 checked, never overwriting; `POST …/commit` writes `report.json`, makes the version live (or quarantined) in the manifest, then recomputes that project's slice of the global index. The manifest is the source of truth; the index is rebuilt from manifests if a write to it fails.
+6. **Upload** in three steps, so no request parses a large body (the free plan allows 10 ms of CPU): `POST /api/publish` validates and claims version N in the manifest; each file is `PUT` and streamed into R2 with its sha256 checked, never overwriting; `POST …/commit` writes `report.json`, then makes the version live (or quarantined) in the manifest. The manifest is the source of truth.
 7. **Notify**: after a successful commit the CLI sends the ntfy push from the publishing machine and prints the report URL. (ntfy.sh rate-limits the shared egress IPs of Cloudflare Workers, so the Worker cannot send reliably.)
 
 ### 5.3 Classification confidence
@@ -345,7 +339,7 @@ lynx-reports is a Claude Design System artifact (https://claude.ai/artifact/GzzT
 
 **Roost cards (Report Hub · Pages and · Chrome):** HubHeader, ReportRow, TriageStrip, PinnedReports, StreamCard, IndexLists, FilterControls, TriageReview, ReportPill, ReportBanner. The full screens are in `docs/screens/` (the Claude Design canvas's artboards) for reference.
 
-**Kind hues:** investigation sapphire, incident red, review mauve, audit peach, architecture blue, plan teal, analysis sky, benchmark yellow, experiment pink, research lavender, explainer green, runbook maroon, summary flamingo. Badges always show the kind's word, never colour alone.
+**Kind hues:** the eight kinds take the palette's chart colours 1 to 8, in the order investigation, architecture, audit, benchmark, decision, postmortem, status, changelog. Badges always show the kind's word, never colour alone.
 
 ## 9. Operations and build phases
 
@@ -361,7 +355,7 @@ Everything runs on Cloudflare's free tier for a single user; the only secrets ar
 **Build phases**
 
 1. **Serve** — Worker, R2, Access with JWT validation; serve a hand-uploaded report and the `/_ds/` files, with versions.
-2. **Publish** — publish API, manifest and index writes with ETag retries, CLI with lint and secret scan, project registry and stream commands, `roost doctor`.
+2. **Publish** — publish API, manifest writes with ETag retries, CLI with lint and secret scan, project registry and stream commands, `roost doctor`.
 3. **Browse** — home and project pages, filters, kind and stream views, archive.
 4. **Attention** — triage inbox and review, quarantine, pins, "new" markers, ntfy, theme and palette preferences.
 5. **Report chrome** — pill and banners injected with HTMLRewriter, scroll behaviour, seen tracking.
