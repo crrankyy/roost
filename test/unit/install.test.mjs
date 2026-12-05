@@ -33,3 +33,14 @@ test('install.sh fails loudly, and installs nothing, when cli/roost.mjs is missi
   assert.match(r.stderr, /missing .*cli\/roost\.mjs/);
   assert.equal(existsSync(join(home, '.claude/skills/roost-report')), false);
 });
+
+test('upload-fonts.mjs finds the CLI from the repo and from the installed skill', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'roost-fonts-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  assert.equal(run(join(repo, 'scripts/install.sh'), home).status, 0);
+  for (const script of [join(repo, 'skill/roost-report/scripts/upload-fonts.mjs'), join(home, '.claude/skills/roost-report/scripts/upload-fonts.mjs')]) {
+    const r = spawnSync(process.execPath, [script], { cwd: home, env: { PATH: process.env.PATH, HOME: home }, encoding: 'utf8' });
+    assert.equal(r.status, 1, script);
+    assert.match(r.stderr, /Set ROOST_URL/, script);
+  }
+});
