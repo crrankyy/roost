@@ -101,6 +101,7 @@ describe('a quarantined version never describes the live report', () => {
   };
   const pendingMeta = async (id: string) => (await manifest('tri')).reports.find((r: any) => r.id === id).versions.filter((v: any) => v.pending_meta).map((v: any) => v.n);
   const listed = async (id: string) => (await index()).reports.find((r: any) => r.id === id);
+  const record = async (id: string, n: number) => (await R2.get(`p/tri/r/${id}/v${n}/report.json`))!.json<any>();
 
   it('a quarantined v2 leaves v1 describing the report, and reject keeps it that way', async () => {
     const id = '2026-12-05-probe';
@@ -108,6 +109,7 @@ describe('a quarantined version never describes the live report', () => {
     await version(id, 'Leaky title', 'Leaky summary', leaky);
     expect(await described(id)).toEqual({ title: 'Good title', summary: 'Good summary', latest: 1, states: ['live', 'quarantined'] });
     expect(await listed(id)).toMatchObject({ title: 'Good title', summary: 'Good summary', version: 1 });
+    expect(await record(id, 2)).toMatchObject({ version: 2, title: 'Leaky title', summary: 'Leaky summary', flags: { quarantined: true } });
     const hub = await (await call('/api/hub', { jwt: web })).json<any>();
     expect(hub.triage.find((t: any) => t.id === `tri/${id}`)).toMatchObject({ why: 'leaky run' });
     await act(`tri/${id}`, { action: 'reject' });
@@ -135,5 +137,6 @@ describe('a quarantined version never describes the live report', () => {
     expect((await j(svc, `${one.put_base}commit`, 'POST', {})).status).toBe(200);
     expect(await described(id)).toEqual({ title: 'Second title', summary: 'Second summary', latest: 2, states: ['live', 'live'] });
     expect(await listed(id)).toMatchObject({ title: 'Second title', version: 2 });
+    expect(await record(id, 1)).toMatchObject({ version: 1, title: 'First title', summary: 'First summary' });
   });
 });

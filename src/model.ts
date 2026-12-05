@@ -40,7 +40,7 @@ export interface VersionEntry {
   findings: Finding[];
   allow_secrets: boolean;
   source: { branch?: string; commit?: string; session?: string; unattended: boolean };
-  pending_meta?: PublishMeta; // classification to apply at commit; removed once committed
+  pending_meta?: PublishMeta; // what this version says about its report, kept while pending or quarantined
   format?: 'report-builder'; // absent: a legacy (lynx-reports era) page, served with the legacy chrome
 }
 
@@ -177,54 +177,66 @@ export function filingProblem(f: Filing | null): string {
   return '';
 }
 
-/** Makes a pending version live (or quarantined) and applies its classification. Idempotent. */
+function versionFields(entry: ReportEntry, meta: PublishMeta) {
+  return {
+    title: meta.title, summary: meta.summary, kind: meta.kind, stream: meta.stream, tags: meta.tags,
+    ...(meta.claim !== undefined ? { claim: meta.claim, palette: meta.palette, date: meta.date } : {}),
+    status: entry.status === 'superseded' ? 'superseded' as const : meta.status, typed: meta.typed,
+    supersedes: meta.supersedes ?? entry.supersedes,
+    classification: {
+      by: 'claude' as const, confirmed: meta.classification.confirmed, why: meta.classification.why, triage: meta.classification.triage,
+      ...(meta.proposed_stream ? { proposed_stream: meta.proposed_stream } : {}),
+    },
+  };
+}
+
+function applyMetaIfNewest(m: Manifest, entry: ReportEntry, meta: PublishMeta, n: number, now: string) {
+  if (n < (entry.latest ?? 0)) return;
+  if (meta.new_stream && !findStream(m, meta.new_stream.id)) {
+    m.streams.push({ ...meta.new_stream, status: 'active', aliases: [], started: now, last_report: null });
+    meta.stream = meta.new_stream.id;
+  }
+  Object.assign(entry, versionFields(entry, meta));
+  entry.latest = n;
+  const stream = meta.stream ? m.streams.find((s) => s.id === meta.stream) : undefined;
+  if (stream) stream.last_report = now;
+  const target = meta.supersedes ? m.reports.find((r) => r.id === meta.supersedes) : undefined;
+  if (target && target.id !== entry.id) { target.status = 'superseded'; target.superseded_by = entry.id; }
+}
+
+/** Makes a pending version live, applying its metadata, or quarantined, holding it back for triage. Idempotent. */
 export function commit(cur: Manifest | null, id: string, n: number, upload: string, now: string, filing?: Filing) {
   const m = cur;
   const entry = m?.reports.find((r) => r.id === id);
   const v = entry?.versions.find((x) => x.n === n);
   if (!m || !entry || !v || v.upload !== upload) throw new ApiError(404, 'unknown_upload');
-  if (v.state !== 'pending') return { doc: m, result: { state: v.state, entry } };
+  if (v.state !== 'pending') return { doc: m, result: { state: v.state, entry, meta: v.pending_meta } };
   const meta = v.pending_meta!;
-  delete v.pending_meta;
   if (filing) { // the page's own words win: it is the one place a report is described
     Object.assign(meta, { title: filing.title, summary: filing.lead.slice(0, 500), claim: filing.claim, palette: filing.palette, date: filing.date });
     v.format = 'report-builder';
   }
-  const quarantined = isQuarantine(v);
-  v.state = quarantined ? 'quarantined' : 'live';
+  v.state = isQuarantine(v) ? 'quarantined' : 'live';
   v.published = now;
-  if (meta.new_stream && !findStream(m, meta.new_stream.id)) {
-    m.streams.push({ ...meta.new_stream, status: 'active', aliases: [], started: now, last_report: null });
-    meta.stream = meta.new_stream.id;
+  if (v.state === 'live') {
+    delete v.pending_meta;
+    applyMetaIfNewest(m, entry, meta, n, now);
+  } else {
+    entry.classification.triage = true;
   }
-  Object.assign(entry, {
-    title: meta.title, summary: meta.summary, kind: meta.kind, stream: meta.stream, tags: meta.tags,
-    ...(meta.claim !== undefined ? { claim: meta.claim, palette: meta.palette, date: meta.date } : {}),
-    status: entry.status === 'superseded' ? 'superseded' : meta.status, typed: meta.typed,
-    supersedes: meta.supersedes ?? entry.supersedes,
-    classification: {
-      by: 'claude', confirmed: meta.classification.confirmed, why: meta.classification.why,
-      triage: meta.classification.triage || quarantined,
-      ...(meta.proposed_stream ? { proposed_stream: meta.proposed_stream } : {}),
-    },
-  });
-  if (!quarantined) entry.latest = Math.max(entry.latest ?? 0, n);
-  const stream = meta.stream ? m.streams.find((s) => s.id === meta.stream) : undefined;
-  if (stream) stream.last_report = now;
-  const target = meta.supersedes ? m.reports.find((r) => r.id === meta.supersedes) : undefined;
-  if (target && target.id !== id) { target.status = 'superseded'; target.superseded_by = id; }
   m.updated = now;
-  return { doc: m, result: { state: v.state, entry } };
+  return { doc: m, result: { state: v.state, entry, meta } };
 }
 
-/** The report.json written once per version at commit (SPEC 3.4). */
-export function reportJson(project: string, e: ReportEntry, v: VersionEntry) {
+/** The report.json written once per version at commit (SPEC 3.4): that version's own metadata, when known. */
+export function reportJson(project: string, e: ReportEntry, v: VersionEntry, meta?: PublishMeta) {
+  const d = meta ? versionFields(e, meta) : e;
   return {
-    id: e.id, version: v.n, project, kind: e.kind, stream: e.stream, title: e.title, summary: e.summary,
-    tags: e.tags, status: e.status, typed: e.typed, created: e.created, published: v.published,
-    change_note: v.change_note, classification: e.classification,
+    id: e.id, version: v.n, project, kind: d.kind, stream: d.stream, title: d.title, summary: d.summary,
+    tags: d.tags, status: d.status, typed: d.typed, created: e.created, published: v.published,
+    change_note: v.change_note, classification: d.classification,
     flags: { quarantined: v.state === 'quarantined', secret_findings: v.findings.length },
-    source: v.source, supersedes: e.supersedes, archived: !!e.archived,
+    source: v.source, supersedes: d.supersedes, archived: !!e.archived,
   };
 }
 
@@ -305,12 +317,20 @@ export function triageItem(m: Manifest, e: ReportEntry, projectTitle: string): T
   if (!q && !e.classification.triage) return null;
   const v = q ?? liveVersion(e);
   if (!v) return null;
+  const { why, proposed_stream } = triageReason(e, q);
   return {
     project: m.project, project_title: projectTitle, id: e.id, title: e.title, summary: e.summary, kind: e.kind,
     stream: e.stream, published: v.published ?? '', version: v.n, quarantined: !!q, findings: q?.findings ?? [],
-    why: e.classification.why, unattended: v.source.unattended, versions: e.versions.length,
-    ...(e.classification.proposed_stream ? { proposed_stream: e.classification.proposed_stream } : {}),
+    why, unattended: v.source.unattended, versions: e.versions.length,
+    ...(proposed_stream ? { proposed_stream } : {}),
   };
+}
+
+/** Why a report is in triage and the stream it proposes: the quarantined version's own, else the report's. */
+export function triageReason(e: ReportEntry, q: VersionEntry | undefined) {
+  const meta = q?.pending_meta;
+  if (meta) return { why: meta.classification.why, proposed_stream: meta.proposed_stream };
+  return { why: e.classification.why, proposed_stream: e.classification.proposed_stream };
 }
 
 /** Everything one project contributes to the index, derived from its manifest alone. */
@@ -378,13 +398,17 @@ export function triage(cur: Manifest | null, id: string, a: TriageAction, now: s
       break;
     case 'publish':
       if (!q.length) throw new ApiError(409, 'not_quarantined');
-      for (const v of q) { v.state = 'live'; v.allow_secrets = true; }
-      e.latest = Math.max(e.latest ?? 0, ...q.map((v) => v.n));
-      Object.assign(c, { triage: false, confirmed: true, by: 'user' });
+      for (const v of q) {
+        v.state = 'live';
+        v.allow_secrets = true;
+        applyMetaIfNewest(m, e, v.pending_meta!, v.n, now);
+        delete v.pending_meta;
+      }
+      Object.assign(e.classification, { triage: false, confirmed: true, by: 'user' });
       break;
     case 'reject':
       if (!q.length) throw new ApiError(409, 'not_quarantined');
-      for (const v of q) v.state = 'rejected';
+      for (const v of q) { v.state = 'rejected'; delete v.pending_meta; }
       if (e.latest === null) e.archived = e.archived ?? now; // nothing else to show: keep it, archived
       c.triage = false;
       break;
