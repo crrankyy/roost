@@ -140,3 +140,85 @@ describe('a quarantined version never describes the live report', () => {
     expect(await record(id, 1)).toMatchObject({ version: 1, title: 'First title', summary: 'First summary' });
   });
 });
+
+describe('publish anyway applies what the triage card shows', () => {
+  const leaky = { unattended: true, findings: [{ file: 'index.html', line: 1, kind: 'aws-access-key', masked: '••••MPLE' }] };
+  const put = (id: string, body: Record<string, unknown>, stage = false) =>
+    publishPage(svc, 'tri', id, { stage, body: { kind: 'investigation', title: id, ...body } });
+  const entry = async (id: string) => (await manifest('tri')).reports.find((r: any) => r.id === id);
+  const card = async (id: string) => {
+    const t = (await (await call('/api/hub', { jwt: web })).json<any>()).triage.find((x: any) => x.id === `tri/${id}`);
+    return { ...t.proposed, newStream: !!t.newStream };
+  };
+  const stream = (id: string, body: Record<string, unknown>) => j(svc, `/api/stream/tri/${id}`, 'POST', body);
+
+  it('a version quarantined before pending_meta was kept still publishes', async () => {
+    const id = '2026-12-05-legacy';
+    await put(id, {});
+    await put(id, { ...leaky, kind: 'benchmark' });
+    const m = await manifest('tri');
+    delete m.reports.find((r: any) => r.id === id).versions[1].pending_meta;
+    await R2.put('p/tri/manifest.json', JSON.stringify(m));
+    expect((await act(`tri/${id}`, { action: 'publish' })).status).toBe(200);
+    const e = await entry(id);
+    expect({ latest: e.latest, states: e.versions.map((v: any) => v.state) }).toEqual({ latest: 2, states: ['live', 'live'] });
+  });
+
+  const reclassified = async (id: string) => {
+    await stream(`chosen-${id.slice(11)}`, { op: 'create' });
+    await put(id, {});
+    await put(id, { ...leaky, kind: 'benchmark', new_stream: { id: `discarded-${id.slice(11)}`, title: 'Discarded' } });
+  };
+
+  it('the card shows the filing publish would apply, before and after reclassify', async () => {
+    const id = '2026-12-05-card';
+    await reclassified(id);
+    expect(await card(id)).toEqual({ project: 'tri', kind: 'benchmark', stream: 'discarded-card', newStream: true });
+    await act(`tri/${id}`, { action: 'reclassify', kind: 'audit', stream: 'chosen-card' });
+    expect(await card(id)).toEqual({ project: 'tri', kind: 'audit', stream: 'chosen-card', newStream: false });
+  });
+
+  it('reclassify then publish keeps the reclassified filing', async () => {
+    const id = '2026-12-05-reclass';
+    await reclassified(id);
+    await act(`tri/${id}`, { action: 'reclassify', kind: 'audit', stream: 'chosen-reclass' });
+    await act(`tri/${id}`, { action: 'publish' });
+    const e = await entry(id);
+    expect({ kind: e.kind, stream: e.stream, proposed: e.classification.proposed_stream }).toEqual({ kind: 'audit', stream: 'chosen-reclass', proposed: undefined });
+    expect((await manifest('tri')).streams.map((s: any) => s.id)).not.toContain('discarded-reclass');
+  });
+
+  it('a stream renamed while a version is quarantined: the card and publish use the new id', async () => {
+    const id = '2026-12-05-renamed';
+    await stream('before', { op: 'create' });
+    await put(id, { stream: 'before' });
+    await put(id, { ...leaky, stream: 'before' });
+    await stream('before', { op: 'rename', to: 'after' });
+    expect((await card(id)).stream).toBe('after');
+    await act(`tri/${id}`, { action: 'publish' });
+    expect((await entry(id)).stream).toBe('after');
+  });
+
+  it('a new stream created by someone else before commit still files the report there', async () => {
+    const id = '2026-12-05-raced';
+    const staged = await put(id, { new_stream: { id: 'raced', title: 'Raced' } }, true);
+    await stream('raced', { op: 'create' });
+    expect((await j(svc, `${staged.put_base}commit`, 'POST', {})).status).toBe(200);
+    expect((await entry(id)).stream).toBe('raced');
+  });
+
+  it('versions committed out of order, retried, then published: the newest describes the report', async () => {
+    const id = '2026-12-05-mixed';
+    const v: Awaited<ReturnType<typeof put>>[] = [];
+    for (const [i, extra] of [{}, {}, leaky, leaky].entries()) v.push(await put(id, { title: `v${i + 1}`, ...extra }, true));
+    const commit = (i: number) => j(svc, `${v[i].put_base}commit`, 'POST', {});
+    for (const i of [0, 3, 2, 1, 2, 1]) expect((await commit(i)).status).toBe(200);
+    let e = await entry(id);
+    expect({ title: e.title, latest: e.latest, states: e.versions.map((x: any) => x.state) })
+      .toEqual({ title: 'v2', latest: 2, states: ['live', 'live', 'quarantined', 'quarantined'] });
+    expect((await index()).triage.filter((t: any) => t.id === id)).toHaveLength(1);
+    await act(`tri/${id}`, { action: 'publish' });
+    e = await entry(id);
+    expect({ title: e.title, latest: e.latest }).toEqual({ title: 'v4', latest: 4 });
+  });
+});
