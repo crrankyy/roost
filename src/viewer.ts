@@ -1,5 +1,4 @@
 // Browser-identity actions (SPEC 2): pin, prefs, archive, triage.
-import { updateIndex } from './api';
 import { ID_RE, KINDS, filesProject, findStream, manifestKey, triage as applyTriage, type Manifest, type ReportEntry, type TriageAction } from './model';
 import { readRegistry } from './api';
 import { PALETTE_IDS, type Prefs, type ViewEnv } from './pages/data';
@@ -64,7 +63,6 @@ export async function archive(req: Request, env: ViewEnv) {
     m.updated = new Date().toISOString();
     return { doc: m, result: e };
   });
-  await updateIndex(env, project);
   return json(entry);
 }
 
@@ -84,7 +82,6 @@ export async function triageAction(req: Request, env: ViewEnv, project: string, 
     if (b.project && b.project !== project) return move(env, project, id, b.project, a, now);
   }
   const entry = await casUpdate<Manifest, ReportEntry>(env.REPORTS, manifestKey(project), (m) => applyTriage(m, id, a, now));
-  await updateIndex(env, project);
   return json({ entry });
 }
 
@@ -116,7 +113,5 @@ async function move(env: ViewEnv, from: string, id: string, to: string, a: Triag
     m.updated = now;
     return { doc: m, result: null };
   });
-  await updateIndex(env, from);
-  await updateIndex(env, to);
   return json({ entry, moved_to: to });
 }

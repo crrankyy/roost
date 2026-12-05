@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { browser, call, publishPage, service, setupAccess } from './helpers';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { browser, call, indexKeys, publishPage, service, setupAccess } from './helpers';
 // @ts-expect-error: a plain .mjs fixture, shared with the CLI tests
 import { page } from '../fixtures/filing.mjs';
 
@@ -11,7 +11,7 @@ const j = (jwt: string, path: string, method = 'GET', body?: unknown, headers: R
   call(path, { jwt, method, body: body === undefined ? undefined : JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } });
 const act = (ref: string, body: unknown) => j(web, `/api/triage/${ref}`, 'POST', body, origin);
 const manifest = async (p: string) => (await (await R2.get(`p/${p}/manifest.json`))!.json()) as any;
-const index = async () => (await (await R2.get('index/recent.json'))!.json()) as any;
+const hubTriage = async () => (await (await call('/api/hub', { jwt: web })).json<any>()).triage.map((t: any) => t.id);
 
 const publish = async (project: string, id: string, extra: Record<string, unknown> = {}) =>
   (await publishPage(svc, project, id, { body: { kind: 'benchmark', title: id, ...extra }, content: `${id} AKIAIOSFODNN7EXAMPLE` })).body;
@@ -26,14 +26,16 @@ beforeAll(async () => {
   await j(svc, '/api/stream/dest/landing', 'POST', { op: 'create' });
 });
 
+afterAll(async () => expect(await indexKeys()).toEqual([]));
+
 describe('triage', () => {
   it('confirm clears the item; undo brings it back', async () => {
     expect((await publish('tri', '2026-10-29-guess', { unattended: true })).triage).toBe(true);
-    expect((await index()).triage.map((t: any) => t.id)).toContain('2026-10-29-guess');
+    expect(await hubTriage()).toContain('tri/2026-10-29-guess');
     expect((await act('tri/2026-10-29-guess', { action: 'confirm' })).status).toBe(200);
-    expect((await index()).triage.map((t: any) => t.id)).not.toContain('2026-10-29-guess');
+    expect(await hubTriage()).not.toContain('tri/2026-10-29-guess');
     await act('tri/2026-10-29-guess', { action: 'undo' });
-    expect((await index()).triage.map((t: any) => t.id)).toContain('2026-10-29-guess');
+    expect(await hubTriage()).toContain('tri/2026-10-29-guess');
   });
 
   it('quarantine: confirm is refused; preview is sandboxed; publish anyway serves it', async () => {
@@ -59,7 +61,7 @@ describe('triage', () => {
     expect(e.archived).toBeTruthy();
     expect(await R2.head('p/tri/r/2026-10-29-bad/v1/index.html')).not.toBeNull();
     expect((await call('/p/tri/r/2026-10-29-bad/v1/', { jwt: web })).status).toBe(404);
-    expect((await index()).triage.map((t: any) => t.id)).not.toContain('2026-10-29-bad');
+    expect(await hubTriage()).not.toContain('tri/2026-10-29-bad');
   });
 
   it('reclassify in place, with a new stream', async () => {
@@ -100,7 +102,7 @@ describe('a quarantined version never describes the live report', () => {
     return { title: e.title, summary: e.summary, latest: e.latest, states: e.versions.map((v: any) => v.state) };
   };
   const pendingMeta = async (id: string) => (await manifest('tri')).reports.find((r: any) => r.id === id).versions.filter((v: any) => v.pending_meta).map((v: any) => v.n);
-  const listed = async (id: string) => (await index()).reports.find((r: any) => r.id === id);
+  const listed = async (id: string) => (await (await call('/api/hub', { jwt: web })).json<any>()).reports.find((r: any) => r.id === `tri/${id}`);
   const record = async (id: string, n: number) => (await R2.get(`p/tri/r/${id}/v${n}/report.json`))!.json<any>();
 
   it('a quarantined v2 leaves v1 describing the report, and reject keeps it that way', async () => {
@@ -108,14 +110,14 @@ describe('a quarantined version never describes the live report', () => {
     await version(id, 'Good title', 'Good summary');
     await version(id, 'Leaky title', 'Leaky summary', leaky);
     expect(await described(id)).toEqual({ title: 'Good title', summary: 'Good summary', latest: 1, states: ['live', 'quarantined'] });
-    expect(await listed(id)).toMatchObject({ title: 'Good title', summary: 'Good summary', version: 1 });
+    expect(await listed(id)).toMatchObject({ title: 'Good title', lead: 'Good summary' });
     expect(await record(id, 2)).toMatchObject({ version: 2, title: 'Leaky title', summary: 'Leaky summary', flags: { quarantined: true } });
     const hub = await (await call('/api/hub', { jwt: web })).json<any>();
     expect(hub.triage.find((t: any) => t.id === `tri/${id}`)).toMatchObject({ why: 'leaky run' });
     await act(`tri/${id}`, { action: 'reject' });
     expect(await described(id)).toEqual({ title: 'Good title', summary: 'Good summary', latest: 1, states: ['live', 'rejected'] });
     expect(await pendingMeta(id)).toEqual([]);
-    expect(await listed(id)).toMatchObject({ title: 'Good title', version: 1 });
+    expect(await listed(id)).toMatchObject({ title: 'Good title' });
   });
 
   it('publish anyway makes the quarantined v2 describe the report', async () => {
@@ -126,7 +128,7 @@ describe('a quarantined version never describes the live report', () => {
     expect(await described(id)).toEqual({ title: 'Leaky title', summary: 'Leaky summary', latest: 2, states: ['live', 'live'] });
     expect(await pendingMeta(id)).toEqual([]);
     expect((await manifest('tri')).reports.find((r: any) => r.id === id).classification).toMatchObject({ triage: false, confirmed: true, by: 'user' });
-    expect(await listed(id)).toMatchObject({ title: 'Leaky title', version: 2 });
+    expect(await listed(id)).toMatchObject({ title: 'Leaky title', versions: expect.arrayContaining([expect.objectContaining({ n: 2 })]) });
   });
 
   it('an older version committed after a newer one does not describe the report', async () => {
@@ -136,7 +138,7 @@ describe('a quarantined version never describes the live report', () => {
     expect((await j(svc, `${two.put_base}commit`, 'POST', {})).status).toBe(200);
     expect((await j(svc, `${one.put_base}commit`, 'POST', {})).status).toBe(200);
     expect(await described(id)).toEqual({ title: 'Second title', summary: 'Second summary', latest: 2, states: ['live', 'live'] });
-    expect(await listed(id)).toMatchObject({ title: 'Second title', version: 2 });
+    expect(await listed(id)).toMatchObject({ title: 'Second title', versions: expect.arrayContaining([expect.objectContaining({ n: 2 })]) });
     expect(await record(id, 1)).toMatchObject({ version: 1, title: 'First title', summary: 'First summary' });
   });
 
@@ -241,15 +243,10 @@ describe('publish anyway applies what the triage card shows', () => {
     expect({ kind: e.kind, stream: e.stream, latest: e.latest }).toEqual({ kind: 'audit', stream: 'a-older', latest: 3 });
   });
 
-  const listedItem = async (id: string) => {
-    const t = (await index()).triage.find((x: any) => x.project === 'tri' && x.id === id);
-    return { kind: t.kind, stream: t.stream };
-  };
-
   it.each([
     ['newer than the live one', 'newer', ['investigation', 'a'], ['benchmark', 'b'], false, { kind: 'benchmark', stream: 'b-newer' }],
     ['older than the live one', 'older2', ['benchmark', 'a'], ['audit', 'b'], true, { kind: 'benchmark', stream: 'a-older2' }],
-  ] as const)('a quarantined version %s: the index item shows what the hub card shows', async (_, name, live, held, liveLast, expected) => {
+  ] as const)('a quarantined version %s: the card shows the filing publish would apply', async (_, name, live, held, liveLast, expected) => {
     const id = `2026-12-06-agree-${name}`;
     await stream(`a-${name}`, { op: 'create' });
     await stream(`b-${name}`, { op: 'create' });
@@ -259,10 +256,9 @@ describe('publish anyway applies what the triage card shows', () => {
     if (liveLast) await put(id, filing(live));
     const { kind, stream: shown } = await card(id);
     expect({ kind, stream: shown }).toEqual(expected);
-    expect(await listedItem(id)).toEqual(expected);
   });
 
-  it('a kind outside the eight shows as an investigation on the card and in the index, while a version is quarantined', async () => {
+  it('a kind outside the eight shows as an investigation on the card, while a version is quarantined', async () => {
     const id = '2026-12-06-oldkind';
     await put(id, {});
     await put(id, { ...leaky, kind: 'benchmark' });
@@ -272,7 +268,6 @@ describe('publish anyway applies what the triage card shows', () => {
     await R2.put('p/tri/manifest.json', JSON.stringify(m));
     await stream('oldkind', { op: 'create' });
     expect((await card(id)).kind).toBe('investigation');
-    expect(await listedItem(id)).toMatchObject({ kind: 'investigation' });
     const hub = await (await call('/api/hub', { jwt: web })).json<any>();
     expect(hub.reports.find((r: any) => r.id === `tri/${id}`).kind).toBe('investigation');
   });
@@ -294,7 +289,7 @@ describe('publish anyway applies what the triage card shows', () => {
     let e = await entry(id);
     expect({ title: e.title, latest: e.latest, states: e.versions.map((x: any) => x.state) })
       .toEqual({ title: 'v2', latest: 2, states: ['live', 'live', 'quarantined', 'quarantined'] });
-    expect((await index()).triage.filter((t: any) => t.id === id)).toHaveLength(1);
+    expect((await hubTriage()).filter((t: string) => t === `tri/${id}`)).toHaveLength(1);
     await act(`tri/${id}`, { action: 'publish' });
     e = await entry(id);
     expect({ title: e.title, latest: e.latest }).toEqual({ title: 'v4', latest: 4 });

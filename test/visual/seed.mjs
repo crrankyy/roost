@@ -87,7 +87,7 @@ for (const r of recent) await publish(r);
 await publish(['How Lynx should remember', 'lynx', 'memory', 'research', 30 * H_, 'Don’t adopt a memory framework.'], { change_note: 'Added the build order and cost estimates.' });
 for (const t of triage) await publish([t[0], t[1], t[2], t[3], t[4], 'Published by a scheduled run.'], { unattended: true, ...t[5] });
 
-// Backdate: rewrite published/created/last_report through the local R2 state, then rebuild the index.
+// Backdate: rewrite published/created/last_report through the local R2 state.
 const dir = mkdtempSync(join(tmpdir(), 'roost-seed-'));
 for (const [id] of projects) {
   const m = (await api(`/api/manifest/${id}`)).data;
@@ -104,7 +104,6 @@ for (const [id] of projects) {
   writeFileSync(join(dir, `${id}.json`), JSON.stringify(m));
   execFileSync('npx', ['wrangler', 'r2', 'object', 'put', `roost/p/${id}/manifest.json`, '--file', join(dir, `${id}.json`), '--content-type', 'application/json', '--local'], { stdio: 'ignore' });
 }
-await api('/api/reindex', 'POST');
 const pins = JSON.stringify([...ages.keys()].filter((k) => /how-lynx-should-remember|rotating-the-access/.test(k)).slice(0, 2));
 execFileSync('npx', ['wrangler', 'kv', 'key', 'put', 'pins', pins, '--binding', 'STATE', '--local'], { stdio: 'ignore' });
 const lastVisit = JSON.stringify({ last_visit: iso(10 * H_), opened: [] });

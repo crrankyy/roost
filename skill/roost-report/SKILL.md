@@ -26,7 +26,7 @@ colours or CSS for a report: pick components, copy their markup, write the words
 | `scripts/check.py` | Renders the built report in both themes at desktop and phone width, in slices, and reports problems |
 | `scripts/roost-migrate.py` | Adds the Roost filing tags and host slot to a report source written before them (*Inside Roost*) |
 | `scripts/build-fonts.sh`, `scripts/upload-fonts.mjs` | Build the served fonts into `fonts-dist/` (from `assets/fonts/` and the licensed MonoLisa files) and upload them to Roost (only when the fonts change) |
-| `bin/roost.mjs` | The `roost` CLI that publishes (installed as `roost`) |
+| `bin/roost.mjs` | The `roost` CLI that publishes. `scripts/install.sh` copies it here from `cli/roost.mjs` and links it as `roost` |
 
 Never edit these per report. If a report seems to need new CSS, it needs a different component;
 if none fits, tell the user what is missing instead of styling around it.

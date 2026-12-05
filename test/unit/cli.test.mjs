@@ -175,7 +175,7 @@ test('upload key: the same id and files give the same key in any order; any chan
   assert.notEqual(uploadKey(id, [{ ...files[0], sha256: 'c'.repeat(64) }, files[1]]), key);
 });
 
-async function fakeRoost(t, answer) {
+async function fakeRoost(t, answer, extraEnv = {}) {
   const seen = [];
   const server = createServer(async (req, res) => {
     let body = '';
@@ -184,14 +184,14 @@ async function fakeRoost(t, answer) {
     seen.push(hit);
     const answered = answer(hit, seen);
     if (answered === 'drop') return req.socket.destroy();
-    const [status, data] = answered;
-    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+    const [status, data, headers = {}] = answered;
+    res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(data));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => new Promise((r) => server.close(r)));
   const home = mkdtempSync(join(tmpdir(), 'roost-home-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const env = { PATH: process.env.PATH, HOME: home, ROOST_URL: `http://127.0.0.1:${server.address().port}` };
+  const env = { PATH: process.env.PATH, HOME: home, ROOST_URL: `http://127.0.0.1:${server.address().port}`, ...extraEnv };
   const roost = (...args) => new Promise((resolve) => {
     execFile(process.execPath, ['cli/roost.mjs', ...args, '--json'], { env }, (err, stdout) => resolve({ code: err ? err.code : 0, out: JSON.parse(stdout) }));
   });
@@ -240,7 +240,7 @@ test('publish: a begin that meets 5xx is retried with the same upload key', asyn
       return [201, { upload: b.upload, id: b.id, version: 1, put_base: `/api/publish/alpha/${b.id}/1/${b.upload}/` }];
     }
     if (method === 'PUT') return [200, { ok: true }];
-    if (url.endsWith('/commit')) return [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false, index_stale: false }];
+    if (url.endsWith('/commit')) return [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false }];
     return [404, {}];
   });
   const r = await roost('publish', 'test/fixtures/good', '--confirmed');
@@ -252,7 +252,7 @@ test('publish: a begin that meets 5xx is retried with the same upload key', asyn
   assert.equal(sent[0].upload, uploadKey(sent[0].id, sent[0].files));
 });
 
-test('publish: each file PUT, the commit and the reindex that meet 5xx are retried', async (t) => {
+test('publish: each file PUT and the commit that meet 5xx are retried', async (t) => {
   const { seen, roost } = await fakeRoost(t, ({ method, url, body }, all) => {
     const first = all.filter((h) => h.method === method && h.url === url).length === 1;
     if (url === '/api/registry') return [200, { projects: [{ id: 'alpha', title: 'Alpha', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }];
@@ -263,8 +263,7 @@ test('publish: each file PUT, the commit and the reindex that meet 5xx are retri
     }
     if (first) return [503, {}];
     if (method === 'PUT') return [200, { ok: true }];
-    if (url.endsWith('/commit')) return [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false, index_stale: true }];
-    if (url === '/api/reindex') return [200, { ok: true }];
+    if (url.endsWith('/commit')) return [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false }];
     return [404, {}];
   });
   const r = await roost('publish', 'test/fixtures/good', '--confirmed');
@@ -274,7 +273,6 @@ test('publish: each file PUT, the commit and the reindex that meet 5xx are retri
   assert.ok(puts.length >= 2);
   for (const u of puts) assert.equal(count((h) => h.method === 'PUT' && h.url === u), 2, u);
   assert.equal(count((h) => h.url.endsWith('/commit')), 2);
-  assert.equal(count((h) => h.url === '/api/reindex'), 2);
 });
 
 test('publish: a commit that keeps meeting 5xx is sent three times, by its own loop', async (t) => {
@@ -293,9 +291,107 @@ test('publish: a commit that keeps meeting 5xx is sent three times, by its own l
   assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 3);
 });
 
+const publishUntilCommit = (commit) => ({ method, url, body }) => {
+  if (url === '/api/registry') return [200, { projects: [{ id: 'alpha', title: 'Alpha', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }];
+  if (url === '/api/manifest/alpha') return [200, { project: 'alpha', streams: [], reports: [] }];
+  if (url === '/api/publish') {
+    const b = JSON.parse(body);
+    return [201, { upload: b.upload, id: b.id, version: 1, put_base: `/api/publish/alpha/${b.id}/1/${b.upload}/` }];
+  }
+  if (method === 'PUT') return [200, { ok: true }];
+  if (url.endsWith('/commit')) return commit();
+  return [404, {}];
+};
+
+test('publish: a commit the server rejects with a 4xx is sent once and fails', async (t) => {
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => [422, { error: { code: 'missing_files', message: 'Not uploaded: index.html' } }]));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(r.out.error.code, 'missing_files');
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 1);
+});
+
+test('publish: a commit answer that says index_stale does not make the CLI call /api/reindex', async (t) => {
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false, index_stale: true }]));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.deepEqual(seen.filter((h) => h.url === '/api/reindex'), []);
+});
+
+test('publish: a commit the server rejects with a 400 is sent once and fails', async (t) => {
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => [400, { error: { code: 'invalid', message: 'Bad commit' } }]));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(r.out.error.code, 'invalid');
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 1);
+});
+
+for (const [status, code] of [[409, 'not_pending'], [422, 'cas_exhausted']]) {
+  test(`publish: a commit answered ${status} ${code} is sent once and fails`, async (t) => {
+    const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => [status, { error: { code, message: code } }]));
+    const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+    assert.equal(r.code, EXIT.failure);
+    assert.equal(r.out.error.code, code);
+    assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 1);
+  });
+}
+
+test('publish: a commit the Worker answers with 500 internal is retried and succeeds', async (t) => {
+  let commits = 0;
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => (++commits === 1
+    ? [500, { error: { code: 'internal', message: 'internal' } }]
+    : [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false }])));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 2);
+});
+
+test('publish: a commit that meets manifest contention (409 cas_exhausted) is retried and succeeds', async (t) => {
+  let commits = 0;
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => (++commits === 1
+    ? [409, { error: { code: 'cas_exhausted', message: 'Too many concurrent writes' } }]
+    : [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false }])));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 2);
+});
+
+test('publish: a commit whose connection drops is retried and succeeds', async (t) => {
+  let commits = 0;
+  const { seen, roost } = await fakeRoost(t, publishUntilCommit(() => (++commits === 1
+    ? 'drop'
+    : [200, { url: '/p/alpha/r/x/', version: 1, state: 'live', triage: false }])));
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 2);
+});
+
 test('requests: a registry change that meets 5xx is sent once and fails', async (t) => {
   const { seen, roost } = await fakeRoost(t, ({ method }) => (method === 'PUT' ? [503, {}] : [200, { projects: [] }]));
   const r = await roost('project', 'add', 'beta');
   assert.equal(r.code, EXIT.failure);
   assert.equal(seen.filter((h) => h.method === 'PUT').length, 1);
+});
+
+const doctorEnv = { CF_ACCESS_CLIENT_ID: 'id', CF_ACCESS_CLIENT_SECRET: 'secret', ROOST_NTFY_TOPIC: 'a-topic-for-tests' };
+const doctorAnswers = (registryHeaders) => ({ method, url }) => {
+  if (url === '/api/whoami') return [200, { identity: 'service', common_name: 'tests' }];
+  if (url === '/_ds/lynx-reports/v1/tokens.css') return [200, {}];
+  if (url === '/api/registry' && method === 'GET') return [200, { projects: [] }, registryHeaders];
+  return [404, {}];
+};
+
+test('doctor: checks the registry by reading it and never writes it', async (t) => {
+  const { seen, roost } = await fakeRoost(t, doctorAnswers({ etag: '"abc"' }), doctorEnv);
+  const r = await roost('doctor');
+  assert.equal(r.code, EXIT.ok, JSON.stringify(r.out));
+  assert.deepEqual(r.out.checks.filter((c) => c.name.startsWith('registry')).map((c) => [c.name, c.ok]), [['registry readable', true]]);
+  assert.deepEqual(seen.filter((h) => h.url === '/api/registry').map((h) => h.method), ['GET']);
+});
+
+test('doctor: a registry GET without an etag fails the check', async (t) => {
+  const { roost } = await fakeRoost(t, doctorAnswers({}), doctorEnv);
+  const r = await roost('doctor');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(r.out.checks.find((c) => c.name === 'registry readable').ok, false);
 });

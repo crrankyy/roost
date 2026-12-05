@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { browser, call, publishPage, service, setupAccess } from './helpers';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { browser, call, indexKeys, publishPage, service, setupAccess } from './helpers';
 
 let svc = '', web = '';
 const origin = { origin: 'https://roost.test' };
@@ -17,6 +17,8 @@ beforeAll(async () => {
   await publishPage(svc, 'pg', '2026-10-29-visible', { body: { kind: 'decision', title: 'Visible report', stream: 'perf' } });
   await publishPage(svc, 'pg', '2026-10-29-hidden', { body: { kind: 'decision', title: 'Hidden report' } });
 });
+
+afterAll(async () => expect(await indexKeys()).toEqual([]));
 
 describe('the hub app', () => {
   it('every hub URL, old and new, serves the app page', async () => {

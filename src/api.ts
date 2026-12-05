@@ -1,14 +1,13 @@
 // Service-token endpoints: publishing, registry, streams, export, design-system upload (PLAN 4).
 import {
-  ID_RE, KINDS, REPORT_ID_RE, begin, filingProblem, readFiling, filesProject, commit, manifestKey, mergeSlice, projectSlice, reportJson, streamOp, versionKey,
-  type BeginInput, type Finding, type Manifest, type RecentIndex, type Registry, type StreamOp,
+  ID_RE, KINDS, REPORT_ID_RE, begin, filingProblem, readFiling, filesProject, commit, manifestKey, reportJson, streamOp, versionKey,
+  type BeginInput, type Finding, type Manifest, type Registry, type StreamOp,
 } from './model';
 import { ApiError, casUpdate, getJson, putIfAbsent } from './store';
 
 export interface ApiEnv { REPORTS: R2Bucket }
 
 export const REGISTRY_KEY = 'registry/projects.json';
-export const INDEX_KEY = 'index/recent.json';
 const MAX_FILE = 10 * 1024 * 1024;
 const MAX_TOTAL = 25 * 1024 * 1024;
 const MAX_FILES = 2000;
@@ -42,20 +41,6 @@ async function activeProject(env: ApiEnv, id: string) {
   const p = (await readRegistry(env)).doc.projects.find((x) => x.id === id);
   if (!p) throw new ApiError(404, 'unknown_project', `No project ${id}`, 'project');
   return p;
-}
-
-/** Recomputes one project's slice of index/recent.json. Returns false when the index could not be written. */
-export async function updateIndex(env: ApiEnv, project: string): Promise<boolean> {
-  const p = (await readRegistry(env)).doc.projects.find((x) => x.id === project);
-  const m = (await getJson<Manifest>(env.REPORTS, manifestKey(project)))?.doc;
-  if (!p || !m) return true;
-  try {
-    await casUpdate<RecentIndex, null>(env.REPORTS, INDEX_KEY, (cur) => ({ doc: mergeSlice(cur, project, projectSlice(m, p, now()), now()), result: null }));
-    return true;
-  } catch (e) {
-    if (e instanceof ApiError && e.code === 'cas_exhausted') return false;
-    throw e;
-  }
 }
 
 // ---------- publish ----------
@@ -196,10 +181,9 @@ export async function publishCommit(env: ApiEnv, project: string, id: string, n:
   });
   const version = entry.versions.find((x: any) => x.n === n);
   await putIfAbsent(env.REPORTS, versionKey(v.home, id, n, 'report.json'), JSON.stringify(reportJson(project, entry, version, meta)), { httpMetadata: { contentType: 'application/json' } });
-  const indexed = await updateIndex(env, project);
   return json({
     url: `/p/${project}/r/${id}/${state === 'live' ? '' : `v${n}/`}`, project, id, version: n, state,
-    triage: entry.classification.triage, index_stale: !indexed,
+    triage: entry.classification.triage,
   });
 }
 
@@ -239,7 +223,6 @@ export async function registryPut(req: Request, env: ApiEnv) {
   const t = now();
   for (const p of next.projects) {
     await putIfAbsent(env.REPORTS, manifestKey(p.id), JSON.stringify({ project: p.id, updated: t, streams: [], reports: [] } satisfies Manifest), { httpMetadata: { contentType: 'application/json' } });
-    await updateIndex(env, p.id);
   }
   return json(next, 200, { etag: `"${put.etag}"` });
 }
@@ -262,29 +245,10 @@ export async function streamPost(req: Request, env: ApiEnv, project: string, str
     : b.op === 'rename' ? { op: 'rename', to: b.to, ...(b.title ? { title: str(b.title, 'title', 120) } : {}) }
     : b.op === 'merge' ? { op: 'merge', to: b.to } : { op: b.op };
   const result = await casUpdate<Manifest, any>(env.REPORTS, manifestKey(project), (cur) => streamOp(cur, project, stream, op, now()));
-  await updateIndex(env, project);
   return json(result);
 }
 
-/**
- * POST /api/refile/<project>/<id> {kind}: files an existing report under one of the eight kinds. Used once, to move
- * reports published under the old 13 kinds; new reports carry their kind in their own page.
- */
-export async function refile(req: Request, env: ApiEnv, project: string, id: string) {
-  const b = await body<any>(req);
-  if (!KINDS.includes(b?.kind)) throw new ApiError(422, 'unknown_kind', `Kind must be one of ${KINDS.join(', ')}`, 'kind');
-  const entry = await casUpdate<Manifest, any>(env.REPORTS, manifestKey(project), (m) => {
-    const e = m?.reports.find((r) => r.id === id);
-    if (!m || !e) throw new ApiError(404, 'unknown_report');
-    e.kind = b.kind;
-    m.updated = now();
-    return { doc: m, result: e };
-  });
-  await updateIndex(env, project);
-  return json({ id, kind: entry.kind });
-}
-
-// ---------- export, design system, reindex ----------
+// ---------- export, design system ----------
 
 export async function rawGet(env: ApiEnv, project: string, id: string, n: number, path: string) {
   const m = (await getJson<Manifest>(env.REPORTS, manifestKey(project)))?.doc;
@@ -309,17 +273,4 @@ export async function dsPut(req: Request, env: ApiEnv, path: string, prefix = 'd
   const same = existing && hex(await crypto.subtle.digest('SHA-256', await existing.arrayBuffer())) === hex(await crypto.subtle.digest('SHA-256', bytes));
   if (!same) throw new ApiError(409, 'ds_immutable', `${p} differs from the published v1 file; ship a v2 instead`);
   return json({ status: 'same' });
-}
-
-export async function reindex(env: ApiEnv) {
-  const reg = (await readRegistry(env)).doc;
-  const t = now();
-  let index: RecentIndex | null = null;
-  for (const p of reg.projects) {
-    const m = (await getJson<Manifest>(env.REPORTS, manifestKey(p.id)))?.doc;
-    if (m) index = mergeSlice(index, p.id, projectSlice(m, p, t), t);
-  }
-  const doc = index ?? mergeSlice(null, '', { reports: [], triage: [], project: null, streams: [] }, t);
-  await casUpdate<RecentIndex, null>(env.REPORTS, INDEX_KEY, () => ({ doc, result: null }));
-  return json({ reports: doc.reports.length, triage: doc.triage.length });
 }

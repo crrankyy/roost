@@ -21,17 +21,16 @@ export function reportView(m: Manifest, e: ReportEntry, pins: string[], unread: 
   const latest = versions.at(-1);
   return {
     id: ref, slug: e.id, title: e.title, claim: e.claim ?? '', lead: e.summary,
-    // A kind outside the eight only exists until the 2026-11 refile; show it as an investigation rather than break the app.
+    // A stored kind outside the eight (from before 2026-11) shows as an investigation rather than breaking the app.
     kind: reportKind(e.kind),
     project: m.project, stream: e.stream, palette: (PALETTES as readonly string[]).includes(e.palette ?? '') ? e.palette : 'catppuccin',
     versions, state, pinned: pins.includes(ref), archived: !!e.archived || streamHidden(m, e) || state === 'rejected',
     unread: !!latest && state === 'published' && unread(ref, latest.at),
     by: `Claude Code · ${(e.versions.find((v) => v.n === e.latest) ?? e.versions.at(-1))?.source.unattended ? 'unattended run' : 'attended session'}`,
-    legacy: !e.versions.find((v) => v.n === e.latest)?.format,
   };
 }
 
-/** GET /api/hub. ponytail: reads every manifest on each call; fine for tens of projects, use index/recent.json past that. */
+/** GET /api/hub. ponytail: reads every manifest on each call; fine for tens of projects. */
 export async function hub(env: ViewEnv, ctx: ExecutionContext) {
   const [all, v] = await Promise.all([everything(env, false), viewer(env)]);
   const now = new Date().toISOString();

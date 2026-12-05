@@ -71,7 +71,7 @@ ROOST_NTFY_TOPIC=...   # optional: a long random name, then subscribe to it in t
 Then install the skill and the `roost` command:
 
 ```sh
-sh scripts/install.sh
+bash scripts/install.sh
 ```
 
 The installer finishes by running `roost doctor`, which checks your setup end to end. Every line should say `ok`.
@@ -79,7 +79,6 @@ The installer finishes by running `roost doctor`, which checks your setup end to
 ### 4. First run only
 
 ```sh
-node scripts/seed.mjs        # creates the hub's settings
 node scripts/upload-ds.mjs   # uploads the lynx-reports design system that reports from before 2026-11 use
 sh skill/roost-report/scripts/build-fonts.sh && node skill/roost-report/scripts/upload-fonts.mjs   # the report fonts (needs the licensed MonoLisa files)
 roost project add --id my-app --title "My App" --remote github.com/me/my-app
@@ -112,7 +111,7 @@ npm test            # Worker tests and CLI tests
 npm run typecheck
 ```
 
-After changing `cli/roost.mjs`, run `node scripts/build-skill.mjs` to copy it into the skill, then `sh scripts/install.sh` to install it.
+After changing `cli/roost.mjs`, run `bash scripts/install.sh`: it copies the CLI into the installed skill.
 
 ## More detail
 
