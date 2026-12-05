@@ -277,6 +277,22 @@ test('publish: each file PUT, the commit and the reindex that meet 5xx are retri
   assert.equal(count((h) => h.url === '/api/reindex'), 2);
 });
 
+test('publish: a commit that keeps meeting 5xx is sent three times, by its own loop', async (t) => {
+  const { seen, roost } = await fakeRoost(t, ({ method, url, body }) => {
+    if (url === '/api/registry') return [200, { projects: [{ id: 'alpha', title: 'Alpha', description: '', match: { remotes: [], paths: [], keywords: [] }, status: 'active' }] }];
+    if (url === '/api/manifest/alpha') return [200, { project: 'alpha', streams: [], reports: [] }];
+    if (url === '/api/publish') {
+      const b = JSON.parse(body);
+      return [201, { upload: b.upload, id: b.id, version: 1, put_base: `/api/publish/alpha/${b.id}/1/${b.upload}/` }];
+    }
+    if (method === 'PUT') return [200, { ok: true }];
+    return [503, {}];
+  });
+  const r = await roost('publish', 'test/fixtures/good', '--confirmed');
+  assert.equal(r.code, EXIT.failure);
+  assert.equal(seen.filter((h) => h.url.endsWith('/commit')).length, 3);
+});
+
 test('requests: a registry change that meets 5xx is sent once and fails', async (t) => {
   const { seen, roost } = await fakeRoost(t, ({ method }) => (method === 'PUT' ? [503, {}] : [200, { projects: [] }]));
   const r = await roost('project', 'add', 'beta');
