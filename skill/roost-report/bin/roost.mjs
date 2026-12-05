@@ -65,18 +65,19 @@ function client(cfg) {
   if (!cfg.url || (!local && (!cfg.id || !cfg.secret))) {
     throw new CliError(`Set ROOST_URL, CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (env or ${cfg.file}).`);
   }
-  return async function req(path, { method = 'GET', body, headers = {}, raw = false } = {}) {
+  return async function req(path, { method = 'GET', body, headers = {}, raw = false, retry = method === 'GET' } = {}) {
     const h = local ? { 'x-dev-identity': 'service', ...headers } : { 'CF-Access-Client-Id': cfg.id, 'CF-Access-Client-Secret': cfg.secret, ...headers };
     let payload = body;
     if (body !== undefined && !(body instanceof Uint8Array) && typeof body !== 'string') { payload = JSON.stringify(body); h['content-type'] = 'application/json'; }
+    const last = retry ? 2 : 0;
     let res;
     for (let attempt = 0; ; attempt++) {
       try {
         res = await fetch(cfg.url + path, { method, body: payload, headers: h, redirect: 'manual' });
-        if (res.status >= 500 && attempt < 2) { await new Promise((r) => setTimeout(r, 500 * (attempt + 1))); continue; }
+        if (res.status >= 500 && attempt < last) { await new Promise((r) => setTimeout(r, 500 * (attempt + 1))); continue; }
         break;
       } catch (e) {
-        if (attempt >= 2) throw new CliError(`Network error talking to ${cfg.url}: ${e.message}`, EXIT.failure, { error: { code: 'network', message: e.message } });
+        if (attempt >= last) throw new CliError(`Network error talking to ${cfg.url}: ${e.message}`, EXIT.failure, { error: { code: 'network', message: e.message } });
         await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
       }
     }
@@ -338,6 +339,10 @@ export function localDate(d = new Date()) {
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
 }
 const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+export function uploadKey(id, files) {
+  const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return sha256(`${id}\n${sorted.map((f) => `${f.path}\t${f.sha256}\n`).join('')}`);
+}
 const typeOf = (p) => CT[p.split('.').pop().toLowerCase()] ?? 'application/octet-stream';
 
 async function pool(items, n, fn) {
@@ -443,19 +448,20 @@ async function cmdPublish({ pos, flags }, cfg, log) {
   };
   const bufs = new Map(files.map((f) => [f.path, readFileSync(f.abs)]));
   body.files = files.map((f) => ({ path: f.path, size: bufs.get(f.path).length, sha256: sha256(bufs.get(f.path)) }));
+  body.upload = uploadKey(id, body.files);
   if (flags['dry-run']) {
     log(`dry run: would publish ${project}/${id} (${files.length} files) as ${kind}${stream ? ` in ${stream}` : ''}`);
     return { code: EXIT.ok, out: { ok: true, dry_run: true, match: resolved.match, proposal, warnings, findings } };
   }
-  const begun = (await req('/api/publish', { method: 'POST', body })).data;
+  const begun = (await req('/api/publish', { method: 'POST', body, retry: true })).data;
   await pool(files, 4, async (f) => {
-    await req(`${begun.put_base}${f.path.split('/').map(encodeURIComponent).join('/')}`, { method: 'PUT', body: bufs.get(f.path), headers: { 'content-type': typeOf(f.path) } });
+    await req(`${begun.put_base}${f.path.split('/').map(encodeURIComponent).join('/')}`, { method: 'PUT', body: bufs.get(f.path), headers: { 'content-type': typeOf(f.path) }, retry: true });
   });
   let done;
   for (let attempt = 0; ; attempt++) {
-    try { done = (await req(`${begun.put_base}commit`, { method: 'POST', body: {} })).data; break; } catch (e) { if (attempt >= 2) throw e; }
+    try { done = (await req(`${begun.put_base}commit`, { method: 'POST', body: {}, retry: true })).data; break; } catch (e) { if (attempt >= 2) throw e; }
   }
-  if (done.index_stale) await req('/api/reindex', { method: 'POST' }).catch(() => {});
+  if (done.index_stale) await req('/api/reindex', { method: 'POST', retry: true }).catch(() => {});
   const url = cfg.url + done.url;
   const notified = await notifyPublish(cfg, { title, project: projectRec.title, kind, url, needsYou: !!done.triage }, log);
   log(`${done.state === 'quarantined' ? 'Quarantined (needs review in /triage)' : 'Published'}: ${url}`);
